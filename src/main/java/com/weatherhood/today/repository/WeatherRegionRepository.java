@@ -1,5 +1,6 @@
 package com.weatherhood.today.repository;
 
+import com.weatherhood.region.dto.RegionSearchItemResponse;
 import com.weatherhood.today.entity.WeatherRegion;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
@@ -28,8 +29,10 @@ public interface WeatherRegionRepository extends JpaRepository<WeatherRegion, St
      * @return 정렬한 지역과 다음 페이지 존재 여부
      */
     @Query("""
-            select r from WeatherRegion r where r.supported = true and r.name like :pattern escape '!'
+            select new com.weatherhood.region.dto.RegionSearchItemResponse(r.id, r.name, r.shortName, r.displayAddress)
+            from WeatherRegion r where r.supported = true
+            and (r.name like :pattern escape '!' or r.displayAddress like :pattern escape '!')
             order by case when r.name = :exactName then 0 else 1 end, r.name, r.id
             """)
-    Slice<WeatherRegion> searchByName(String pattern, String exactName, Pageable pageable);
+    Slice<RegionSearchItemResponse> searchByName(String pattern, String exactName, Pageable pageable);
 }

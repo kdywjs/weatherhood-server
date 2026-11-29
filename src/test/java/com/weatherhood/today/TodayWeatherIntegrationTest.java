@@ -35,12 +35,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.json.JsonMapper;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TodayWeatherIntegrationTest {
+    @Autowired
+    JdbcClient jdbc;
     @Autowired
     WeatherStore store;
     @Autowired
@@ -66,7 +69,7 @@ class TodayWeatherIntegrationTest {
     void removeTestRegions() {
         regions.deleteAllById(
                 List.of("http-partial", "http-historical", "unsupported", "unmapped", "http-sun", "http-sun-partial",
-                        "weekly-test"));
+                        "weekly-test", "metrics-test", "timeline-test"));
     }
 
     HttpResponse<String> get(String query) throws Exception {
@@ -111,6 +114,81 @@ class TodayWeatherIntegrationTest {
             assertThat(afternoonOnly.path("morning").isNull()).isTrue();
             assertThat(afternoonOnly.at("/afternoon/forecastAt").asString()).isEqualTo("2026-11-17T12:00:00+09:00");
             assertThat(afternoonOnly.at("/afternoon/sky").asString()).isEqualTo("clear");
+        }
+    }
+
+    @Test
+    void collectionFailuresAndWeekly503RateHaveSeparateDenominators() throws Exception {
+        regions.save(new WeatherRegion("metrics-test", "수집 테스트", true, 19, 32, null, null));
+        String path = "/api/v1/weather/weekly";
+        var uri = URI.create("http://localhost:" + port + path + "?regionId=metrics-test");
+        var query = jdbc.sql("""
+                select coalesce(sum(requests),0) from weather_api_response_count where endpoint=? and status=503
+                """).param(path);
+        long before = query.query(Long.class).single();
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri).GET().build();
+            assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(503);
+            assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(503);
+        }
+        assertThat(query.query(Long.class).single()).isEqualTo(before + 2);
+        var attempts = jdbc.sql("""
+                select outcome from weather_collection_attempt
+                where location='19,32' and failure_reason='NO_DATA' and finished_at >= started_at
+                """).query(String.class).list();
+        assertThat(attempts).containsExactly("FAILURE", "FAILURE");
+        store.saveWeatherData(List.of(new WeatherDatum(WeatherSource.SHORT, "19,32", WeatherField.SKY,
+                now.withHour(15), now, "clear")), now);
+        var totals = jdbc.sql("""
+                select coalesce(sum(requests),0) from weather_api_daily where endpoint=?
+                """).param(path);
+        long previousTotal = totals.query(Long.class).single();
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(client.send(HttpRequest.newBuilder(uri).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        }
+        assertThat(totals.query(Long.class).single()).isEqualTo(previousTotal + 1);
+        assertThat(query.query(Long.class).single()).isEqualTo(before + 2);
+        assertThat(jdbc.sql("select count(*) from weather_collection_attempt where location='19,32'")
+                .query(Long.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    void timelineUsesSelectedDateForHoursAndDailyInformation() throws Exception {
+        regions.save(new WeatherRegion("timeline-test", "타임라인 테스트", true, 19, 33, null, null, 36.1, 126.2));
+        var midnight = now.plusDays(1).withHour(0).withMinute(0);
+        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+            WeatherProvider.Request request = invocation.getArgument(0);
+            if (request.source() == WeatherSource.SUN) {
+                return new WeatherProvider.Result(sunData(request.location(), midnight), true);
+            }
+            if (request.source() != WeatherSource.SHORT) {
+                return new WeatherProvider.Result(List.of(), false);
+            }
+            return new WeatherProvider.Result(List.of(
+                    new WeatherDatum(request.source(), request.location(), WeatherField.TEMPERATURE, midnight,
+                            request.release(), 9.0),
+                    new WeatherDatum(request.source(), request.location(), WeatherField.MIN, midnight,
+                            request.release(), 4.0)), true);
+        });
+        String base = "http://localhost:" + port + "/api/v1/weather/timeline?regionId=timeline-test&date=";
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(HttpRequest.newBuilder(URI.create(base + "2026-11-16")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            var result = json.readTree(response.body()).path("data");
+            assertThat(result.path("hourly").size()).isEqualTo(24);
+            assertThat(result.at("/hourly/00:00/temperatureC").asDouble()).isEqualTo(9);
+            assertThat(result.at("/hourly/23:00").isNull()).isTrue();
+            assertThat(result.at("/daily/temperatureMinC").asDouble()).isEqualTo(4);
+            assertThat(result.at("/daily/sunriseAt").asString()).startsWith("2026-11-16T07:11");
+            assertThat(result.has("current")).isFalse();
+            for (String date : List.of("2026-11-14", "2026-11-18")) {
+                assertThat(client.send(HttpRequest.newBuilder(URI.create(base + date)).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(422);
+            }
+            assertThat(client.send(HttpRequest.newBuilder(URI.create(base + "2026-02-30")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
         }
     }
 

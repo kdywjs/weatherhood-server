@@ -24,6 +24,10 @@ public enum ErrorCode {
      * 오늘 날씨 정보를 불러올 수 없습니다.
      */
     WEATHER_UNAVAILABLE("WEATHER_UNAVAILABLE", "오늘 날씨 정보를 불러올 수 없습니다."),
+    /** 해당 날짜의 시간별 예보를 지원하지 않는다. */
+    UNSUPPORTED_FORECAST_DATE("UNSUPPORTED_FORECAST_DATE", "시간별 예보 범위 밖의 날짜입니다."),
+    /** 시간별 예보를 확보하지 못했다. */
+    TIMELINE_UNAVAILABLE("TIMELINE_UNAVAILABLE", "시간별 날씨를 불러올 수 없습니다."),
     /** 주간 목록으로 제공할 유효한 예보가 없는 경우. */
     WEEKLY_WEATHER_UNAVAILABLE("WEEKLY_WEATHER_UNAVAILABLE", "주간 예보를 불러올 수 없습니다."),
     /**

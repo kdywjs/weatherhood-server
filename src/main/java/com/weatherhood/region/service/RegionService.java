@@ -47,7 +47,7 @@ public class RegionService {
         }
         String pattern = "%" + text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         var result = regions.searchByName(pattern, text, PageRequest.of(page, 20));
-        return new RegionSearch(result.getContent().stream().map(RegionInfo::from).toList(), page, result.hasNext());
+        return new RegionSearch(result.getContent(), page, result.hasNext());
     }
 
     /**

@@ -6,6 +6,7 @@ import com.weatherhood.common.exception.ApplicationException;
 import com.weatherhood.common.exception.ErrorCode;
 import com.weatherhood.today.dto.TodayWeatherData;
 import com.weatherhood.today.dto.WeatherDatum;
+import com.weatherhood.today.dto.WeatherSource;
 import com.weatherhood.today.entity.WeatherRegion;
 import com.weatherhood.today.repository.WeatherRegionRepository;
 import com.weatherhood.today.repository.WeatherStore;
@@ -15,6 +16,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
@@ -57,6 +59,56 @@ public class TodayWeatherService {
      */
     public TodayWeatherData getTodayWeather(String regionId) {
         OffsetDateTime now = OffsetDateTime.now(clock).atZoneSameInstant(KST).toOffsetDateTime();
+        var response = collectToday(regionId, now);
+        if (WeatherComposer.hasNoWeatherData(response)) {
+            throw new ApplicationException(ErrorCode.WEATHER_UNAVAILABLE);
+        }
+        return response;
+    }
+
+    /** 선택한 날짜의 시간별 자료와 일 공통 정보를 조회한다.
+     * @param regionId 행정동 ID
+     * @param date 한국 날짜
+     * @return 시간별 타임라인과 하루 정보
+     */
+    public TodayWeatherData getTimeline(String regionId, LocalDate date) {
+        OffsetDateTime now = OffsetDateTime.ofInstant(clock.instant(), KST);
+        if (date.isBefore(now.toLocalDate())) {
+            throw new ApplicationException(ErrorCode.UNSUPPORTED_FORECAST_DATE);
+        }
+        if (date.equals(now.toLocalDate())) {
+            var result = collectToday(regionId, now);
+            var daily = result.daily();
+            if (result.hourly().values().stream().allMatch(Objects::isNull)
+                    && daily.temperatureMinC() == null && daily.temperatureMaxC() == null
+                    && daily.sunriseAt() == null && daily.sunsetAt() == null) {
+                throw new ApplicationException(ErrorCode.TIMELINE_UNAVAILABLE);
+            }
+            return result;
+        }
+        var region = findSupportedRegion(regionId);
+        if (region.grid() == null) {
+            throw new ApplicationException(ErrorCode.UNSUPPORTED_REGION);
+        }
+        var start = date.atStartOfDay(KST).toOffsetDateTime();
+        weatherCollector.refreshTimelineForecast(region.grid(), now);
+        var locations = findProviderLocations(region);
+        var data = weatherStore.findWeatherData(locations, start, start.plusDays(1));
+        var result = composer.composeTodayWeather(region, date, now, data);
+        if (result.hourly().values().stream().allMatch(Objects::isNull)) {
+            var release = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.SHORT, now);
+            throw new ApplicationException(weatherStore.endsBeforeDate(region.grid(), release, start)
+                    ? ErrorCode.UNSUPPORTED_FORECAST_DATE : ErrorCode.TIMELINE_UNAVAILABLE);
+        }
+        if (region.sunLocation() != null && (result.daily().sunriseAt() == null || result.daily().sunsetAt() == null)) {
+            weatherCollector.refreshTimelineSun(region.sunLocation(), start, now);
+            data = weatherStore.findWeatherData(locations, start, start.plusDays(1));
+            result = composer.composeTodayWeather(region, date, now, data);
+        }
+        return result;
+    }
+
+    private TodayWeatherData collectToday(String regionId, OffsetDateTime now) {
         LocalDate date = now.toLocalDate();
         WeatherRegion region = findSupportedRegion(regionId);
         Set<String> locations = findProviderLocations(region);
@@ -68,11 +120,7 @@ public class TodayWeatherService {
         // Read once more to include another request's completed shared collection.
         weatherData.addAll(weatherStore.findWeatherData(locations, start.minusHours(2), start.plusDays(1)));
         weatherData.addAll(collectedData);
-        TodayWeatherData response = composer.composeTodayWeather(region, date, now, weatherData);
-        if (WeatherComposer.hasNoWeatherData(response)) {
-            throw new ApplicationException(ErrorCode.WEATHER_UNAVAILABLE);
-        }
-        return response;
+        return composer.composeTodayWeather(region, date, now, weatherData);
     }
 
     private WeatherRegion findSupportedRegion(String regionId) {

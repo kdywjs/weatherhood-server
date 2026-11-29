@@ -113,6 +113,26 @@ public class WeatherCollector {
         collectRequests(releases, now);
     }
 
+    /** 요청한 미래 날짜를 위해 현재 발표된 예보를 갱신한다.
+     * @param grid 기상 격자
+     * @param now 요청 시각
+     */
+    public void refreshTimelineForecast(String grid, OffsetDateTime now) {
+        var requests = Stream.of(WeatherSource.SHORT, WeatherSource.ULTRA)
+                .map(source -> new Request(source, grid, WeatherSchedule.resolveLatestReleaseTime(source, now)))
+                .toList();
+        collectRequests(requests, now);
+    }
+
+    /** 날짜별 일출·일몰을 기존 발표 단위 재시도 정책에 따라 조회한다.
+     * @param location 대표 좌표
+     * @param start 대상 날짜의 자정
+     * @param now 요청 시각
+     */
+    public void refreshTimelineSun(String location, OffsetDateTime start, OffsetDateTime now) {
+        collectRequests(List.of(new Request(WeatherSource.SUN, location, start)), now);
+    }
+
     private List<WeatherDatum> collectRequests(List<Request> requests, OffsetDateTime now) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         Queue<Request> jobs = new ConcurrentLinkedQueue<>(requests);
@@ -253,7 +273,22 @@ public class WeatherCollector {
 
     private List<WeatherDatum> fetchAndStore(Request request, OffsetDateTime now,
                                              CompletableFuture<List<WeatherDatum>> currentFlight) {
-        Result result = provider.fetchWeatherData(request);
+        long attempt = weatherStore.startCollectionAttempt(request);
+        Result result;
+        try {
+            result = provider.fetchWeatherData(request);
+        } catch (WeatherProviderException exception) {
+            weatherStore.finishCollectionAttempt(attempt, "FAILURE", exception.reason().name());
+            throw exception;
+        } catch (RuntimeException exception) {
+            weatherStore.finishCollectionAttempt(attempt, "FAILURE", "INTERNAL_ERROR");
+            throw exception;
+        }
+        if (result.values().isEmpty()) {
+            weatherStore.finishCollectionAttempt(attempt, "FAILURE", "NO_DATA");
+        } else {
+            weatherStore.finishCollectionAttempt(attempt, result.complete() ? "SUCCESS" : "PARTIAL", null);
+        }
         OffsetDateTime collected = OffsetDateTime.now(KST);
         weatherStore.saveWeatherData(result.values(), collected);
         OffsetDateTime retry = calculateNextAttemptTime(request, now, result);

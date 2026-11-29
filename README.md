@@ -105,3 +105,22 @@ Docker가 실행 중이어야 한다. 테스트에서는 `@ServiceConnection`이
 - 2026-11-21 Apple 로그인·지역 서버 구현: 실제 RSA/ES256 서명과 HTTP 공급처 대역, PostgreSQL 18.6을 사용해 로그인·30일 만료·재사용 차단·로그아웃·탈퇴·격리·동시 추가 제한·순서·기본 지역·검색·좌표 매핑을 검증했다. `./gradlew test bootJar javadoc --console=plain`에서 테스트 88개 통과(실패·오류·건너뜀 0), 실행 JAR·Javadoc 생성 성공. Javadoc의 주석·태그 누락 경고는 0개다. 변경 Java 파일 78개에 프로젝트 XML을 이용한 IntelliJ CLI 포매터를 적용하고 120자·wildcard import·diff 공백을 확인했다.
 - 카카오 공식 예제 좌표 37.4012191, 127.1086228을 실제 인증 조회해 H 코드 4113565500을 받았고 기존 삼평동 ID 51bf94b3-e51d-5ef7-b00f-45769ea0e8cb와 연결됨을 확인했다. 이는 단일 표본이며 전국 경계 검증을 의미하지 않는다.
 - Apple 앱 ID·전용 키 등록과 로컬 보관은 완료했다. 실제 사용자 Apple 코드 교환·iOS 로그인은 아직 수행하지 않았다. 개발 테스트 서버 배포 결과는 GitHub Actions 실행과 배포 설계를 참조한다.
+
+## 날씨 수집과 응답 지표 조회
+
+서버 PostgreSQL에서 다음 쿼리를 실행한다. 집계는 V6 마이그레이션 적용 이후부터 시작하며 날짜는 한국 시간 기준이다.
+
+```sql
+-- 최근 수집 시도. 같은 격자와 발표를 재시도하면 별도 행이다.
+select started_at at time zone 'Asia/Seoul' as started_kst,
+       finished_at - started_at as duration, provider, source, location, issued, outcome, failure_reason
+from weather_collection_attempt order by started_at desc limit 50;
+
+-- 공급처·자료별 실패율(%), 부분 수집, 종료 기록이 없는 시도
+select * from weather_collection_daily order by day desc, provider, source;
+
+-- 오늘·주간·타임라인 API별 전체 응답, 503 건수와 비율(%)
+select * from weather_api_daily order by day desc, endpoint;
+```
+
+수집 결과는 공급 클라이언트의 반환 기준이다. HTTP 집계는 앱 서버에 도달한 오늘·주간·타임라인 GET 요청을 대상으로 한다. 프록시 자체에서 반환한 오류와 서버 DB 장애로 집계 저장에 실패한 응답은 포함되지 않는다.
