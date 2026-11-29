@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.dto.ExactPrecipitation;
+import com.weatherhood.today.dto.SunEvent;
 import com.weatherhood.today.dto.WeatherDatum;
 import com.weatherhood.today.dto.WeatherField;
 import com.weatherhood.today.dto.WeatherSource;
@@ -85,5 +86,25 @@ class WeatherRequestPlannerTest {
         assertThat(requests).doesNotHaveDuplicates();
         assertThat(requests.stream().filter(request -> request.source() == WeatherSource.SHORT)).hasSize(1);
         assertThat(requests).allSatisfy(request -> assertThat(request.release()).isBeforeOrEqualTo(midnight));
+    }
+
+    @Test
+    void usesMappedStationsWithoutAGridAndRefreshesSunOnlyWhenEitherEventIsMissing() {
+        WeatherRegion withoutGrid = new WeatherRegion("coast", "해안", true, null, null, "중구", "마포구",
+                37.5, 127.0);
+        OffsetDateTime midnight = now.toLocalDate().atStartOfDay(WeatherSchedule.KST).toOffsetDateTime();
+        Request sunriseAndSunset = new Request(WeatherSource.SUN, withoutGrid.sunLocation(), midnight);
+        OffsetDateTime airRelease = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.AIR, now);
+        Request pm10 = new Request(WeatherSource.AIR, "중구", airRelease);
+        Request pm25 = new Request(WeatherSource.AIR, "마포구", airRelease);
+        var sunrise = new WeatherDatum(WeatherSource.SUN, withoutGrid.sunLocation(), WeatherField.SUNRISE,
+                midnight, midnight, new SunEvent(midnight.plusHours(7), "서울", 37.5, 127.0));
+        var sunset = new WeatherDatum(WeatherSource.SUN, withoutGrid.sunLocation(), WeatherField.SUNSET,
+                midnight, midnight, new SunEvent(midnight.plusHours(17), "서울", 37.5, 127.0));
+
+        assertThat(planner.planRequests(withoutGrid, now.toLocalDate(), now, List.of(sunrise)))
+                .containsExactly(pm10, pm25, sunriseAndSunset);
+        assertThat(planner.planRequests(withoutGrid, now.toLocalDate(), now, List.of(sunrise, sunset)))
+                .containsExactly(pm10, pm25);
     }
 }
