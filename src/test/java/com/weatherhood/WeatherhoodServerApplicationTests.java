@@ -70,6 +70,8 @@ class WeatherhoodServerApplicationTests {
                     "weather_metrics_loss", "weather_metrics_legacy_collection");
         }
         assertThat(flyway.info().current().getVersion().toString()).isEqualTo("11");
+        assertThat(flyway.info().applied()).extracting(migration -> migration.getVersion().toString())
+                .containsSubsequence("8", "9", "10", "11");
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
         assertThat(entityManagerFactory.isOpen()).isTrue();
         assertThat(entityManagerFactory.getMetamodel().getEntities()).hasSize(6);

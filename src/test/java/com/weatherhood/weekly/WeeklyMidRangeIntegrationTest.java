@@ -1,6 +1,7 @@
 package com.weatherhood.weekly;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +42,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+/** Verifies the weekly pipeline and the seeded mid-range mappings against PostgreSQL. */
 @Import(TestcontainersConfiguration.class)
 @Tag("integration")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -78,7 +80,6 @@ class WeeklyMidRangeIntegrationTest {
     @Test
     void collectsAndReusesRealHttpPayloadsAndRetainsShortForecastWhenMidRangeIsForbidden() throws Exception {
         String ansan = regionId("4127151000");
-        assertNationalMapping();
         when(clock.instant()).thenReturn(NOW.toInstant());
         try (var client = HttpClient.newHttpClient()) {
             var first = weekly(client, ansan);
@@ -123,16 +124,54 @@ class WeeklyMidRangeIntegrationTest {
         }
     }
 
-    private void assertNationalMapping() {
+    @Test
+    void mapsVerifiedTemperatureRegionsAndRetainsLandAndUnresolvedRegions() {
         assertThat(jdbc.sql("select count(distinct mid_land_code) from weather_region").query(Integer.class).single())
                 .isEqualTo(10);
         assertThat(jdbc.sql("select count(*) from weather_region where mid_land_code is not null")
                 .query(Integer.class).single()).isEqualTo(3557);
         assertThat(jdbc.sql("select count(*) from weather_region where mid_temperature_code is not null")
-                .query(Integer.class).single()).isEqualTo(3273);
+                .query(Integer.class).single()).isEqualTo(3473);
+        assertThat(jdbc.sql("select count(distinct mid_temperature_code) from weather_region")
+                .query(Integer.class).single()).isEqualTo(161);
+
+        assertThat(jdbc.sql("select admin_code from weather_region where mid_land_code is null")
+                .query(String.class).list()).containsExactlyInAnyOrder(
+                "2871042000", "2872033000", "2872034000", "2872038000",
+                "4794025000", "4794031000", "4794032000", "4794033000");
+
         assertThat(jdbc.sql("""
-                select count(*) from weather_region where admin_code='2872033000' and mid_land_code is null
-                """).query(Integer.class).single()).isOne();
+                select admin_code, mid_temperature_code
+                from weather_region
+                where admin_code in (:codes)
+                """).param("codes", List.of(
+                "1221052500", "4161051000", "5182025000", "4882025000", "3611025000",
+                "2671025000", "2771025000", "3171025300", "1287025300", "4794025000", "5011032000",
+                "1287036000", "1215035000", "2872035000", "4374033500", "5176038000", "5013025900",
+                "2772025000", "2872033000", "4794033000", "4127151000"))
+                .query((row, rowNumber) -> tuple(row.getString("admin_code"), row.getString("mid_temperature_code")))
+                .list()).containsExactlyInAnyOrder(
+                tuple("1221052500", "11F20501"),
+                tuple("4161051000", "11B20702"),
+                tuple("5182025000", "11D20402"),
+                tuple("4882025000", "11H20404"),
+                tuple("3611025000", "11C20404"),
+                tuple("2671025000", "11H20201"),
+                tuple("2771025000", "11H10701"),
+                tuple("3171025300", "11H20101"),
+                tuple("1287025300", "21F20803"),
+                tuple("4794025000", "11E00101"),
+                tuple("5011032000", "11G00800"),
+                tuple("1287036000", null),
+                tuple("1215035000", null),
+                tuple("2872035000", null),
+                tuple("4374033500", null),
+                tuple("5176038000", null),
+                tuple("5013025900", null),
+                tuple("2772025000", "11H10707"),
+                tuple("2872033000", "11A00101"),
+                tuple("4794033000", "11E00102"),
+                tuple("4127151000", "11B20203"));
     }
 
     private String regionId(String adminCode) {
