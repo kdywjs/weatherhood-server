@@ -41,8 +41,10 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+	jacoco {
+		enabled = false
+	}
 }
-
 
 jacoco {
 	toolVersion = '0.8.14'

@@ -77,6 +77,22 @@ Flyway가 먼저 실행되고 JPA는 `validate`로 검증한다. `V1__initialize
 
 ## 테스트와 빌드
 
+단위 테스트와 JaCoCo 커버리지 리포트 및 검증은 Docker 없이 실행한다.
+
+```bash
+./gradlew jacocoTestReport jacocoTestCoverageVerification
+```
+
+`unitTest`는 JUnit의 `integration` 태그가 붙은 테스트를 건너뛴다. Spring Boot와 PostgreSQL을 기동하거나
+루프백 HTTP 소켓을 여는 테스트에는 이 태그를 붙인다. JaCoCo는 전체 프로덕션 클래스의 라인·분기를 집계하며
+`jacocoTestCoverageVerification`은 전체 라인 커버리지 95% 미만에서 실패한다.
+
+- 단위 테스트 HTML: `build/reports/tests/unitTest/index.html`
+- JaCoCo HTML: `build/reports/jacoco/test/html/index.html`
+- JaCoCo XML: `build/reports/jacoco/test/jacocoTestReport.xml`
+
+단위·통합 테스트 전체와 실행 JAR 빌드는 다음 명령으로 실행한다.
+
 ```sh
 ./gradlew test bootJar
 ```
