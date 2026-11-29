@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -34,11 +35,13 @@ class HttpWeatherProviderExceptionTest {
                 });
     }
 
+    @Tag("integration")
     @Test
     void malformedJsonIsAProviderResponseFailure() throws Exception {
         assertProviderFailure(200, "invalid-json", Reason.INVALID_RESPONSE);
     }
 
+    @Tag("integration")
     @Test
     void unauthorizedResponseDoesNotExposeItsBodyOrKey(CapturedOutput output) throws Exception {
         assertProviderFailure(401, "private-provider-body", Reason.AUTHENTICATION);
@@ -46,6 +49,7 @@ class HttpWeatherProviderExceptionTest {
                 .doesNotContain("private-provider-body", "test-key", "serviceKey=");
     }
 
+    @Tag("integration")
     @Test
     void noDataResponseRecordsProviderCode(CapturedOutput output) throws Exception {
         assertProviderFailure(200, """
@@ -55,6 +59,7 @@ class HttpWeatherProviderExceptionTest {
                 .doesNotContain("private-provider-message", "test-key");
     }
 
+    @Tag("integration")
     @Test
     void singleRequestTimeoutDoesNotBlockOtherRegions(CapturedOutput output) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -84,6 +89,7 @@ class HttpWeatherProviderExceptionTest {
         }
     }
 
+    @Tag("integration")
     @Test
     void shortForecastAcceptsResponseAfterTwoSeconds() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -117,6 +123,7 @@ class HttpWeatherProviderExceptionTest {
         }
     }
 
+    @Tag("integration")
     @Test
     void kmaRequestUsesEightDigitLocalDateWithoutOffset() throws Exception {
         var query = new AtomicReference<String>();
