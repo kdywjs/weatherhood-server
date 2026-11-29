@@ -4,7 +4,10 @@ import com.weatherhood.common.exception.ApplicationException;
 import com.weatherhood.common.exception.ErrorCode;
 import com.weatherhood.common.response.ApiResponse;
 import com.weatherhood.today.dto.TodayWeatherResponse;
+import com.weatherhood.today.dto.TimelineResponse;
 import com.weatherhood.today.service.TodayWeatherService;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,5 +50,29 @@ public class TodayWeatherController {
         TodayWeatherResponse response = TodayWeatherResponse.from(
                 todayWeatherService.getTodayWeather(regionIds.getFirst()));
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    /** 선택 날짜의 시간별 예보를 반환한다.
+     * @param query 지역 ID와 날짜
+     * @return 하루 정보 및 24개 시간 슬롯
+     */
+    @GetMapping("/api/v1/weather/timeline")
+    public ResponseEntity<ApiResponse<TimelineResponse>> getTimeline(@RequestParam MultiValueMap<String, String> query) {
+        var ids = query.get("regionId");
+        var dates = query.get("date");
+        if (query.size() != 2 || ids == null || ids.size() != 1 || ids.getFirst().isBlank()
+                || ids.getFirst().length() > 128 || dates == null || dates.size() != 1
+                || !dates.getFirst().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+            throw new ApplicationException(ErrorCode.INVALID_REQUEST);
+        }
+        LocalDate date;
+        try {
+            date = LocalDate.parse(dates.getFirst());
+        } catch (DateTimeParseException exception) {
+            throw new ApplicationException(ErrorCode.INVALID_REQUEST);
+        }
+        var result = todayWeatherService.getTimeline(ids.getFirst(), date);
+        return ResponseEntity.ok(ApiResponse.success(new TimelineResponse(result.region(), date, result.timezone(),
+                result.daily(), result.hourly())));
     }
 }

@@ -277,6 +277,21 @@ class AuthRegionIntegrationTest {
     }
 
     @Test
+    void searchReturnsLocalityAndFormattedAddressForAllAdministrativeLevels() throws Exception {
+        var item = search("안산시 상록구 일동", 0).path("items").get(0);
+        assertThat(item.path("name").asString()).isEqualTo("경기도 안산시상록구 일동");
+        assertThat(item.path("shortName").asString()).isEqualTo("일동");
+        assertThat(item.path("displayAddress").asString()).isEqualTo("안산시 상록구 일동");
+        assertThat(search("경기도 안산시상록구 일동", 0).path("items").get(0)).isEqualTo(item);
+        assertThat(search("상록구", 0).path("items")).contains(item);
+        assertThat(search("안산시", 0).path("items").size()).isEqualTo(20);
+        assertThat(search("종로구 청운효자동", 0).path("items").get(0).path("displayAddress").asString())
+                .isEqualTo("서울특별시 종로구 청운효자동");
+        assertThat(search("조치원읍", 0).path("items").get(0).path("displayAddress").asString())
+                .isEqualTo("세종특별자치시 조치원읍");
+    }
+
+    @Test
     void coordinatesOnlyMapAdministrativeCodesAndReportDistinctFailures() throws Exception {
         var coordinates = Map.of("latitude", 37.4012191, "longitude", 127.1086228);
         var resolved = request("POST", "/api/v1/regions/resolve", coordinates, null);

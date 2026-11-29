@@ -9,5 +9,5 @@ import java.util.List;
  * @param page    0부터 시작하는 페이지 번호
  * @param hasNext 다음 페이지가 있으면 true
  */
-public record RegionSearch(List<RegionInfo> items, int page, boolean hasNext) {
+public record RegionSearch(List<RegionSearchItemResponse> items, int page, boolean hasNext) {
 }

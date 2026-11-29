@@ -84,8 +84,8 @@ public class WeatherComposer {
     public DailyWeather composeDailyWeather(List<WeatherDatum> data, LocalDate date, OffsetDateTime now) {
         return new DailyWeather(findDailyForecastTemperature(data, WeatherField.MIN, date, now),
                 findDailyForecastTemperature(data, WeatherField.MAX, date, now),
-                findSunEventTime(data, WeatherField.SUNRISE, date, now),
-                findSunEventTime(data, WeatherField.SUNSET, date, now));
+                findSunEventTime(data, WeatherField.SUNRISE, date),
+                findSunEventTime(data, WeatherField.SUNSET, date));
     }
 
     /**
@@ -130,21 +130,21 @@ public class WeatherComposer {
 
     private Double findDailyForecastTemperature(List<WeatherDatum> data, WeatherField field, LocalDate date,
                                                 OffsetDateTime now) {
+        var oldest = date.isAfter(now.toLocalDate()) ? now.minusHours(12)
+                : date.atStartOfDay(WeatherSchedule.KST).minusHours(1).toOffsetDateTime();
         return data.stream()
                 .filter(datum -> datum.field() == field && datum.source() == WeatherSource.SHORT && datum.target()
                         .toLocalDate().equals(date)
                         && datum.value() != null && !datum.issued().isAfter(now)
-                        && !datum.issued().isBefore(date.atStartOfDay(WeatherSchedule.KST).minusHours(1)
-                        .toOffsetDateTime()))
+                        && !datum.issued().isBefore(oldest))
                 .sorted(Comparator.comparing(WeatherDatum::issued).reversed()).map(datum -> (Double) datum.value())
                 .findFirst().orElse(null);
     }
 
-    private OffsetDateTime findSunEventTime(List<WeatherDatum> data, WeatherField field, LocalDate date,
-                                            OffsetDateTime now) {
+    private OffsetDateTime findSunEventTime(List<WeatherDatum> data, WeatherField field, LocalDate date) {
         return data.stream()
                 .filter(datum -> datum.source() == WeatherSource.SUN && datum.field() == field
-                        && datum.target().toLocalDate().equals(date) && !datum.issued().isAfter(now)
+                        && datum.target().toLocalDate().equals(date)
                         && datum.value() instanceof SunEvent)
                 .sorted(Comparator.comparing(WeatherDatum::issued).reversed())
                 .map(datum -> ((SunEvent) datum.value()).time())

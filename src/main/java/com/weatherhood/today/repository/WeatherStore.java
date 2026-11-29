@@ -1,5 +1,6 @@
 package com.weatherhood.today.repository;
 
+import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.dto.ExactPrecipitation;
 import com.weatherhood.today.dto.PollutantReading;
 import com.weatherhood.today.dto.PrecipitationRange;
@@ -108,6 +109,24 @@ public class WeatherStore {
                 .getResultList().stream().map(this::toWeatherDatum).toList();
     }
 
+    /** 완전히 수집된 최신 단기 발표의 시간별 예보가 선택 날짜 전에 끝나는지 확인한다.
+     * @param grid 격자
+     * @param release 단기 발표 시각
+     * @param start 선택 날짜 시작
+     * @return 공급 범위 종료가 확인되면 true
+     */
+    @Transactional(readOnly = true)
+    public boolean endsBeforeDate(String grid, OffsetDateTime release, OffsetDateTime start) {
+        String key = new Request(WeatherSource.SHORT, grid, release).key();
+        return (Boolean) entityManager.createNativeQuery("""
+                select exists(select 1 from weather_collection where id=:key and last_success is not null)
+                  and coalesce((select max(target) < :start from weather_value
+                         where source='SHORT' and location=:grid and issued=:release
+                           and field not in ('MIN','MAX')), false)
+                """).setParameter("key", key).setParameter("grid", grid).setParameter("release", release)
+                .setParameter("start", start).getSingleResult();
+    }
+
     private WeatherDatum toWeatherDatum(WeatherValue value) {
         WeatherField field = WeatherField.valueOf(value.field());
         Class<?> type = switch (field) {
@@ -174,5 +193,36 @@ public class WeatherStore {
                         last_success=coalesce(excluded.last_success,weather_collection.last_success)
                         """).setParameter("id", key).setParameter("next", next).setParameter("now", now)
                 .setParameter("success", success ? now : null).executeUpdate();
+    }
+
+    /**
+     * 공급처 호출 직전의 실제 시각과 대상 발표를 기록한다.
+     * @param request 수집 대상
+     * @return 이번 시도의 식별자
+     */
+    @Transactional
+    public long startCollectionAttempt(Request request) {
+        return (Long) entityManager.createNativeQuery("""
+                        insert into weather_collection_attempt(provider, source, location, issued)
+                        values(:provider, :source, :location, :issued) returning id
+                        """, Long.class)
+                .setParameter("provider", request.provider()).setParameter("source", request.source().name())
+                .setParameter("location", request.location()).setParameter("issued", request.release())
+                .getSingleResult();
+    }
+
+    /**
+     * 수집 시도의 완료 결과를 기록한다.
+     * @param id 시도 식별자
+     * @param outcome 성공·부분·실패
+     * @param reason 실패 사유 코드
+     */
+    @Transactional
+    public void finishCollectionAttempt(long id, String outcome, String reason) {
+        entityManager.createNativeQuery("""
+                        update weather_collection_attempt set finished_at=clock_timestamp(),
+                        outcome=:outcome, failure_reason=:reason where id=:id
+                        """).setParameter("outcome", outcome).setParameter("reason", reason)
+                .setParameter("id", id).executeUpdate();
     }
 }

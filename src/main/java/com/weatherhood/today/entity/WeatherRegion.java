@@ -18,6 +18,10 @@ public class WeatherRegion {
     private String id;
     @Column(nullable = false)
     private String name;
+    @Column(insertable = false, updatable = false)
+    private String shortName;
+    @Column(insertable = false, updatable = false)
+    private String displayAddress;
     @Column(nullable = false)
     private boolean supported;
     @Column(unique = true, length = 10)
