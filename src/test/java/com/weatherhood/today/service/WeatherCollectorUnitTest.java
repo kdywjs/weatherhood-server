@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.weatherhood.common.exception.ErrorCode;
+import com.weatherhood.common.metrics.WeatherMetricsCoverage;
 import com.weatherhood.today.client.WeatherProvider;
 import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.client.WeatherProvider.Result;
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 /** 공급처와 저장소 대역으로 수집의 호출 제한, 동시 작업 공유와 재시도 상태를 검증한다. */
 class WeatherCollectorUnitTest {
@@ -57,7 +59,8 @@ class WeatherCollectorUnitTest {
     private static final Result EMPTY = new Result(List.of(), false);
     private final WeatherStore store = mock(WeatherStore.class);
     private final WeatherProvider provider = mock(WeatherProvider.class);
-    private final WeatherCollector collector = new WeatherCollector(store, provider, 1000, 500, 10000);
+    private final WeatherMetricsCoverage coverage = mock(WeatherMetricsCoverage.class);
+    private final WeatherCollector collector = new WeatherCollector(store, provider, coverage, 1000, 500, 10000);
 
     @AfterEach
     void closeCollector() {
@@ -68,7 +71,7 @@ class WeatherCollectorUnitTest {
     @CsvSource({"0, 1, 1", "1, -1, 1", "1, 1, 0"})
     void requiresAPositiveDailyLimitForEachProvider(int kmaLimit, int airLimit, int kasiLimit) {
         assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> new WeatherCollector(store, provider, kmaLimit, airLimit, kasiLimit))
+                .isThrownBy(() -> new WeatherCollector(store, provider, coverage, kmaLimit, airLimit, kasiLimit))
                 .withMessage("Provider daily limits must be positive");
     }
 
@@ -109,6 +112,28 @@ class WeatherCollectorUnitTest {
         verify(store).finishCollectionAttempt(83L, "SUCCESS", null);
         verify(store).saveWeatherData(eq(List.of(sunrise)), any(OffsetDateTime.class));
         verify(store).recordCollectionAttempt(SUN_REQUEST.key(), NOW, MIDNIGHT.plusDays(1), true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void metricsWriteFailureDoesNotPreventFetchingOrSavingWeather(boolean failsAtStart) {
+        allowReservations();
+        var sunrise = new WeatherDatum(WeatherSource.SUN, SUN, WeatherField.SUNRISE, MIDNIGHT, MIDNIGHT,
+                new SunEvent(MIDNIGHT.plusHours(7), "서울", 37.5, 127.0));
+        var error = new DataAccessResourceFailureException("metrics table unavailable");
+        if (failsAtStart) {
+            when(store.startCollectionAttempt(SUN_REQUEST, null)).thenThrow(error);
+        } else {
+            when(store.startCollectionAttempt(SUN_REQUEST, null)).thenReturn(83L);
+            doThrow(error).when(store).finishCollectionAttempt(83L, "SUCCESS", null);
+        }
+        when(provider.fetchWeatherData(SUN_REQUEST)).thenReturn(new Result(List.of(sunrise), true));
+
+        assertThat(collector.collectRequiredWeatherData(SUN_ONLY, NOW.toLocalDate(), NOW, List.of()))
+                .containsExactly(sunrise);
+        verify(provider).fetchWeatherData(SUN_REQUEST);
+        verify(store).saveWeatherData(eq(List.of(sunrise)), any(OffsetDateTime.class));
+        verify(coverage).markSupplyLoss(any(OffsetDateTime.class));
     }
 
     @Test

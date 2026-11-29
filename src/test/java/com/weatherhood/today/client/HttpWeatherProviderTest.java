@@ -128,6 +128,23 @@ class HttpWeatherProviderTest {
     }
 
     @Test
+    void marksShortForecastPartialWhenAReportedTemperatureSlotIsMalformed() throws Exception {
+        http.respond(200, envelope("00", """
+                {"totalCount":2,"items":{"item":[
+                    {"baseDate":"20261115","baseTime":"1200","category":"TMP",
+                     "fcstDate":"20261115","fcstTime":"1300","fcstValue":"9"},
+                    {"baseDate":"20261115","baseTime":"1200","category":"TMP",
+                     "fcstDate":"20261115","fcstTime":"1400","fcstValue":"invalid"}
+                ]}}
+                """), Map.of());
+
+        var result = provider.fetchWeatherData(new Request(WeatherSource.SHORT, "60,127", RELEASE));
+
+        assertThat(result.values()).extracting(WeatherDatum::value).containsExactly(9.0);
+        assertThat(result.complete()).isFalse();
+    }
+
+    @Test
     void ultraForecastAcceptsThirtyMinuteEarlierReleaseButDropsOlderData() throws Exception {
         http.respond(200, envelope("00", """
                 {"totalCount":2,"items":{"item":[

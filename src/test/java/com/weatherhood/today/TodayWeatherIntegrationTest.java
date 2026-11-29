@@ -3,6 +3,8 @@ package com.weatherhood.today;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
 import com.weatherhood.TestcontainersConfiguration;
@@ -37,11 +39,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockReset;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -57,7 +61,8 @@ class TodayWeatherIntegrationTest {
     WeatherRegionRepository regions;
     @Autowired
     JsonMapper json;
-    @MockitoBean
+    // Request-triggered background calls can outlive a test method.
+    @MockitoBean(reset = MockReset.NONE)
     WeatherProvider provider;
     @MockitoBean
     Clock clock;
@@ -69,7 +74,11 @@ class TodayWeatherIntegrationTest {
     void setup() {
         when(clock.instant()).thenReturn(now.toInstant());
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
-        when(provider.fetchWeatherData(any())).thenReturn(new WeatherProvider.Result(List.of(), false));
+        doReturn(new WeatherProvider.Result(List.of(), false)).when(provider).fetchWeatherData(any());
+    }
+
+    private void stubProvider(Answer<WeatherProvider.Result> answer) {
+        doAnswer(answer).when(provider).fetchWeatherData(any());
     }
 
     @AfterEach
@@ -91,7 +100,7 @@ class TodayWeatherIntegrationTest {
     void weeklyForecastUsesOnlyAvailableDatesAndPreservesHalfDays() throws Exception {
         regions.save(new WeatherRegion("weekly-test", "주간 테스트", true, 19, 31, null, null));
         var target = now.plusDays(1).withHour(9).withMinute(0);
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             return new WeatherProvider.Result(List.of(
                     new WeatherDatum(request.source(), request.location(), WeatherField.MIN, target,
@@ -167,7 +176,7 @@ class TodayWeatherIntegrationTest {
     void timelineUsesSelectedDateForHoursAndDailyInformation() throws Exception {
         regions.save(new WeatherRegion("timeline-test", "타임라인 테스트", true, 19, 33, null, null, 36.1, 126.2));
         var midnight = now.plusDays(1).withHour(0).withMinute(0);
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             if (request.source() == WeatherSource.SUN) {
                 return new WeatherProvider.Result(sunData(request.location(), midnight), true);
@@ -210,7 +219,7 @@ class TodayWeatherIntegrationTest {
                 target, now.minusHours(3), 10.0)), now);
         var started = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             if (request.source() != WeatherSource.SHORT) {
                 return new WeatherProvider.Result(List.of(), false);
@@ -268,7 +277,7 @@ class TodayWeatherIntegrationTest {
         regions.save(new WeatherRegion("timeout-test", "재시도 테스트", true, 19, 36, null, null));
         var calls = new AtomicInteger();
         var target = now.plusDays(1).withHour(12).withMinute(0);
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             if (request.source() != WeatherSource.SHORT) {
                 return new WeatherProvider.Result(List.of(), false);
@@ -425,7 +434,7 @@ class TodayWeatherIntegrationTest {
                  {"baseDate":"20261114","baseTime":"2300","fcstDate":"20261115","fcstTime":"1500",
                   "category":"TMX","fcstValue":"18"}]
                 """);
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             if (request.source() == WeatherSource.SHORT && request.location().equals("62,129")
                     && request.release().isEqual(previousRelease)) {
@@ -452,7 +461,7 @@ class TodayWeatherIntegrationTest {
         var region = regions.save(new WeatherRegion("http-sun", "일출 테스트", true, null, null, null, null,
                 37.5841367, 126.9706519));
         var calls = new AtomicInteger();
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             assertThat(request.source()).isEqualTo(WeatherSource.SUN);
             calls.incrementAndGet();
@@ -485,7 +494,7 @@ class TodayWeatherIntegrationTest {
         var region = regions.save(new WeatherRegion("http-sun-partial", "일출 부분 테스트", true,
                 null, null, null, null, 35.1, 129.1));
         var calls = new AtomicInteger();
-        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+        stubProvider(invocation -> {
             WeatherProvider.Request request = invocation.getArgument(0);
             var data = sunData(region.sunLocation(), request.release());
             return calls.incrementAndGet() == 1

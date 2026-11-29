@@ -16,6 +16,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -232,7 +233,7 @@ public class WeatherStore {
      * @param retryOfAttemptId 자동 재시도를 예약한 최초 타임아웃 시도의 ID, 일반 시도는 null
      * @return 이번 시도의 식별자
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 1)
     public long startCollectionAttempt(Request request, Long retryOfAttemptId) {
         return (Long) entityManager.createNativeQuery("""
                         insert into weather_collection_attempt(provider, source, location, issued, retry_of_attempt_id)
@@ -249,7 +250,7 @@ public class WeatherStore {
      * @param outcome 성공·부분·실패
      * @param reason 실패 사유 코드
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 1)
     public void finishCollectionAttempt(long id, String outcome, String reason) {
         entityManager.createNativeQuery("""
                         update weather_collection_attempt set finished_at=clock_timestamp(),

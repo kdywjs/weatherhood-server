@@ -2,6 +2,7 @@ package com.weatherhood.today.service;
 
 import static com.weatherhood.today.service.WeatherSchedule.KST;
 
+import com.weatherhood.common.metrics.WeatherMetricsCoverage;
 import com.weatherhood.today.client.WeatherProvider;
 import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.client.WeatherProvider.Result;
@@ -15,6 +16,7 @@ import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,8 +38,12 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 
 /**
  * 요청이 발생했을 때 필요한 공급 자료를 수집하고 저장하는 서비스.
@@ -48,6 +54,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class WeatherCollector {
+    private static final Logger LOG = LoggerFactory.getLogger(WeatherCollector.class);
     private static final int RETRY_DELAY_SECONDS = 7;
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private enum CollectionMode {
@@ -92,6 +99,7 @@ public class WeatherCollector {
     private final WeatherRequestPlanner requestPlanner = new WeatherRequestPlanner();
     private final WeatherStore weatherStore;
     private final WeatherProvider provider;
+    private final WeatherMetricsCoverage coverage;
     private final int kmaDailyLimit;
     private final int airDailyLimit;
     private final int kasiDailyLimit;
@@ -107,11 +115,12 @@ public class WeatherCollector {
      *
      * @param weatherStore   날씨 및 수집 상태 저장소
      * @param provider       외부 날씨 공급처 클라이언트
+     * @param coverage       계측 손실 기록기
      * @param kmaDailyLimit  기상청 일일 호출 상한
      * @param airDailyLimit  에어코리아 일일 호출 상한
      * @param kasiDailyLimit 한국천문연구원 일일 호출 상한
      */
-    public WeatherCollector(WeatherStore weatherStore, WeatherProvider provider,
+    public WeatherCollector(WeatherStore weatherStore, WeatherProvider provider, WeatherMetricsCoverage coverage,
                             @Value("${weather.kma-daily-limit:1000}") int kmaDailyLimit,
                             @Value("${weather.air-daily-limit:500}") int airDailyLimit,
                             @Value("${weather.kasi-daily-limit:10000}") int kasiDailyLimit) {
@@ -120,6 +129,7 @@ public class WeatherCollector {
         }
         this.weatherStore = weatherStore;
         this.provider = provider;
+        this.coverage = coverage;
         this.kmaDailyLimit = kmaDailyLimit;
         this.airDailyLimit = airDailyLimit;
         this.kasiDailyLimit = kasiDailyLimit;
@@ -245,7 +255,7 @@ public class WeatherCollector {
         Semaphore semaphore = providerPermits.get(request.provider());
         long startedAt = System.nanoTime();
         boolean permit = false;
-        long attemptId = 0;
+        Long attemptId = null;
         try {
             long wait = deadline - System.nanoTime() - TimeUnit.SECONDS.toNanos(request.timeoutSeconds());
             if (wait < 0) {
@@ -271,8 +281,9 @@ public class WeatherCollector {
                 markProviderBlocked(request.provider(), now.toLocalDate().plusDays(1).atStartOfDay(KST).toInstant());
                 return List.of();
             }
-            attemptId = weatherStore.startCollectionAttempt(request, retryOfAttemptId);
-            return fetchAndStore(request, now, currentFlight, attemptId);
+            var attemptStartedAt = OffsetDateTime.now(ZoneOffset.UTC);
+            attemptId = trackAttemptStart(request, mode, retryOfAttemptId, attemptStartedAt);
+            return fetchAndStore(request, now, currentFlight, attemptId, attemptStartedAt);
         } catch (WeatherProviderException exception) {
             OffsetDateTime retry = now.plusSeconds(Math.max(300, exception.retryAfterSeconds()));
             if (exception.isProviderWide()) {
@@ -313,7 +324,7 @@ public class WeatherCollector {
                 || providerBlockedUntil.getOrDefault(request.failureScope(), Instant.MIN).isAfter(at);
     }
 
-    private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt, long attemptId) {
+    private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt, Long attemptId) {
         var due = failedAt.plusSeconds(RETRY_DELAY_SECONDS).truncatedTo(ChronoUnit.MICROS);
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(RETRY_DELAY_SECONDS + request.timeoutSeconds() + 1);
         if (pendingRetries.putIfAbsent(request, until) != null) {
@@ -386,22 +397,50 @@ public class WeatherCollector {
         }
     }
 
+    private Long trackAttemptStart(Request request, CollectionMode mode, Long retryOfAttemptId,
+                                   OffsetDateTime startedAt) {
+        if (mode == CollectionMode.RETRY && retryOfAttemptId == null) {
+            coverage.markSupplyLoss(startedAt);
+            return null;
+        }
+        try {
+            return weatherStore.startCollectionAttempt(request, retryOfAttemptId);
+        } catch (DataAccessException | TransactionException exception) {
+            coverage.markSupplyLoss(startedAt);
+            LOG.warn("Weather attempt start unavailable source={}", request.source());
+            return null;
+        }
+    }
+
+    private void trackAttemptFinish(Long attemptId, OffsetDateTime startedAt, String outcome, String reason) {
+        if (attemptId == null) {
+            return;
+        }
+        try {
+            weatherStore.finishCollectionAttempt(attemptId, outcome, reason);
+        } catch (DataAccessException | TransactionException exception) {
+            coverage.markSupplyLoss(startedAt);
+            LOG.warn("Weather attempt finish unavailable id={}", attemptId);
+        }
+    }
+
     private List<WeatherDatum> fetchAndStore(Request request, OffsetDateTime now,
-                                             CompletableFuture<List<WeatherDatum>> currentFlight, long attemptId) {
+                                             CompletableFuture<List<WeatherDatum>> currentFlight, Long attemptId,
+                                             OffsetDateTime attemptStartedAt) {
         Result result;
         try {
             result = provider.fetchWeatherData(request);
         } catch (WeatherProviderException exception) {
-            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", exception.reason().name());
+            trackAttemptFinish(attemptId, attemptStartedAt, "FAILURE", exception.reason().name());
             throw exception;
         } catch (RuntimeException exception) {
-            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", "INTERNAL_ERROR");
+            trackAttemptFinish(attemptId, attemptStartedAt, "FAILURE", "INTERNAL_ERROR");
             throw exception;
         }
         if (result.values().isEmpty()) {
-            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", "NO_DATA");
+            trackAttemptFinish(attemptId, attemptStartedAt, "FAILURE", "NO_DATA");
         } else {
-            weatherStore.finishCollectionAttempt(attemptId, result.complete() ? "SUCCESS" : "PARTIAL", null);
+            trackAttemptFinish(attemptId, attemptStartedAt, result.complete() ? "SUCCESS" : "PARTIAL", null);
         }
         OffsetDateTime collected = OffsetDateTime.now(KST);
         weatherStore.saveWeatherData(result.values(), collected);

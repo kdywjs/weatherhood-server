@@ -1,6 +1,5 @@
 package com.weatherhood.today.client;
 
-import com.weatherhood.today.dto.WeatherDatum;
 import com.weatherhood.today.dto.WeatherSource;
 import com.weatherhood.today.exception.WeatherProviderException.Reason;
 import com.weatherhood.today.exception.WeatherProviderException;
@@ -19,7 +18,6 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -210,16 +208,14 @@ public class HttpWeatherProvider implements WeatherProvider {
         if (request.source().isMidRange()) {
             return KmaMidRangeNormalizer.normalizeForecast(request, body, items);
         }
-        List<WeatherDatum> values =
-                airQualityRequest ? WeatherNormalizer.normalizeAirQualityItems(request.location(), items)
-                        : WeatherNormalizer.normalizeKmaItems(request.source(), request.location(), items);
+        boolean allItemsReturned = body.path("totalCount").asInt() == items.size();
         if (!airQualityRequest) {
-            values = values.stream().filter(datum -> datum.issued().equals(request.release())
-                    || request.source() == WeatherSource.ULTRA && datum.issued()
-                    .equals(request.release().minusMinutes(30))).toList();
+            var normalized = WeatherNormalizer.normalizeKmaResponse(
+                    request.source(), request.location(), items, request.release());
+            return new Result(normalized.values(), normalized.complete() && allItemsReturned);
         }
-        boolean expected = values.stream()
-                .anyMatch(datum -> airQualityRequest ? !datum.target().isBefore(request.release()) : true);
-        return new Result(values, expected && body.path("totalCount").asInt() == items.size());
+        var values = WeatherNormalizer.normalizeAirQualityItems(request.location(), items);
+        boolean expected = values.stream().anyMatch(datum -> !datum.target().isBefore(request.release()));
+        return new Result(values, expected && allItemsReturned);
     }
 }

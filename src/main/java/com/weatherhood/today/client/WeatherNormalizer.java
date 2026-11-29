@@ -120,29 +120,40 @@ public final class WeatherNormalizer {
      * @return 유효하게 정규화된 자료 목록
      */
     public static List<WeatherDatum> normalizeKmaItems(WeatherSource source, String location, JsonNode items) {
+        return normalizeKmaResponse(source, location, items, null).values();
+    }
+
+    static WeatherProvider.Result normalizeKmaResponse(WeatherSource source, String location, JsonNode items,
+                                                        OffsetDateTime release) {
         List<WeatherDatum> result = new ArrayList<>();
+        boolean complete = true;
         for (JsonNode item : items) {
+            WeatherField field = resolveField(source, item.path("category").asString());
+            if (field == null) {
+                continue;
+            }
             try {
                 OffsetDateTime issued = parseProviderDateTime(item.path("baseDate").asString(),
                         item.path("baseTime").asString());
+                if (release != null && !issued.equals(release)
+                        && !(source == WeatherSource.ULTRA && issued.equals(release.minusMinutes(30)))) {
+                    continue;
+                }
                 OffsetDateTime target = source == WeatherSource.OBSERVATION ? issued
                         : parseProviderDateTime(item.path("fcstDate").asString(), item.path("fcstTime").asString());
                 JsonNode rawNode = item.path(source == WeatherSource.OBSERVATION ? "obsrValue" : "fcstValue");
                 String raw = rawNode.isNull() || rawNode.isMissingNode() ? null : rawNode.asString();
-                String category = item.path("category").asString();
-                WeatherField field = resolveField(source, category);
-                if (field == null) {
-                    continue;
-                }
                 Object value = normalizeValue(source, field, raw, target);
-                if (value != null) {
+                if (value == null) {
+                    complete = false;
+                } else {
                     result.add(new WeatherDatum(source, location, field, target, issued, value));
                 }
             } catch (DateTimeException ignored) {
-                // A malformed item must not discard valid sibling items.
+                complete = false;
             }
         }
-        return result;
+        return new WeatherProvider.Result(result, complete && !result.isEmpty());
     }
 
     /**

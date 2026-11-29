@@ -1,8 +1,14 @@
 with snapshot as (
-    select transaction_timestamp() as window_end, available_since as retry_since
-    from weather_metrics_epoch where version = 9
-), windows as (
-    select period, window_end - duration as window_start, window_end, retry_since
+    select transaction_timestamp() as window_end, recorded.available_since as retry_since,
+           monitored.available_since as observation_since
+    from weather_metrics_epoch recorded cross join weather_metrics_epoch monitored
+    where recorded.version = 9 and monitored.version = 11
+), windows as materialized (
+    select period, window_end - duration as window_start, window_end, retry_since, observation_since,
+           weather_metrics_missing_minutes(greatest(window_end - duration, observation_since), window_end)
+               as missing_intervals,
+           exists (select 1 from weather_metrics_loss where stream = 'supply'
+                   and last_at >= window_end - duration and first_at < window_end) as recorded_loss
     from snapshot
     cross join (values ('24h', interval '24 hours'), ('7d', interval '168 hours')) as periods(period, duration)
 ), products(provider, source) as (
@@ -13,9 +19,8 @@ with snapshot as (
     union all
     select distinct provider, 'ALL' as source from products
 ), earliest as (
-    select provider, coalesce(source, 'ALL') as source, min(started_at) as first_attempt
-    from weather_collection_attempt
-    where started_at < (select retry_since from snapshot)
+    select provider, coalesce(source, 'ALL') as source, min(first_attempt) as first_attempt
+    from weather_metrics_legacy_collection
     group by grouping sets ((provider, source), (provider))
 ), attempts as (
     select w.period, a.provider, a.source,
@@ -47,15 +52,18 @@ with snapshot as (
     left join totals t on t.period = w.period and t.provider = d.provider and t.source = d.source
 )
 select period, window_start, window_end, provider, source,
-       collection_since,
+       collection_since, observation_since,
        case when collection_since >= window_end then 'UNAVAILABLE'
-            when collection_since > window_start then 'PARTIAL' else 'FULL' end as collection_coverage,
+            when missing_intervals > 0 or recorded_loss then 'GAPPED'
+            when observation_since > window_start then 'PARTIAL' else 'FULL' end as collection_coverage,
+       missing_intervals, recorded_loss,
        calls, completed, partial, calls - completed as unfinished, failures, timeouts,
        round(100.0 * failures / nullif(completed, 0), 2) as failure_pct,
        round(100.0 * timeouts / nullif(completed, 0), 2) as timeout_pct,
        retry_since,
        case when retry_since >= window_end then 'UNAVAILABLE'
-            when retry_since > window_start then 'PARTIAL' else 'FULL' end as retry_coverage,
+            when missing_intervals > 0 or recorded_loss then 'GAPPED'
+            when observation_since > window_start then 'PARTIAL' else 'FULL' end as retry_coverage,
        retry_calls, retry_completed, retry_successes,
        round(100.0 * retry_successes / nullif(retry_completed, 0), 2) as retry_success_pct
 from report
