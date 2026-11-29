@@ -30,6 +30,15 @@ public interface WeatherProvider {
         }
 
         /**
+         * 외부 요청에 허용할 시간을 반환한다.
+         *
+         * @return 응답 제한(초)
+         */
+        public int timeoutSeconds() {
+            return source == WeatherSource.SHORT ? 4 : 2;
+        }
+
+        /**
          * 일일 호출량과 공급처 전체 실패 제한에 사용할 공급처 이름을 반환한다.
          *
          * @return 기상청·에어코리아·한국천문연구원 중 공급처 식별자

@@ -1,6 +1,7 @@
 package com.weatherhood.today;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.when;
 
@@ -15,6 +16,7 @@ import com.weatherhood.today.dto.WeatherDatum;
 import com.weatherhood.today.dto.WeatherField;
 import com.weatherhood.today.dto.WeatherSource;
 import com.weatherhood.today.entity.WeatherRegion;
+import com.weatherhood.today.exception.WeatherProviderException;
 import com.weatherhood.today.repository.WeatherRegionRepository;
 import com.weatherhood.today.repository.WeatherStore;
 import com.weatherhood.today.service.WeatherRequestPlanner;
@@ -23,10 +25,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +74,7 @@ class TodayWeatherIntegrationTest {
     void removeTestRegions() {
         regions.deleteAllById(
                 List.of("http-partial", "http-historical", "unsupported", "unmapped", "http-sun", "http-sun-partial",
-                        "weekly-test", "metrics-test", "timeline-test"));
+                        "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test"));
     }
 
     HttpResponse<String> get(String query) throws Exception {
@@ -189,6 +194,78 @@ class TodayWeatherIntegrationTest {
             }
             assertThat(client.send(HttpRequest.newBuilder(URI.create(base + "2026-02-30")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void cachedTimelineRespondsWhileProviderRefreshIsBlocked() throws Exception {
+        regions.save(new WeatherRegion("cache-test", "캐시 테스트", true, 19, 37, null, null));
+        var target = now.plusDays(1).withHour(12).withMinute(0);
+        store.saveWeatherData(List.of(new WeatherDatum(WeatherSource.SHORT, "19,37", WeatherField.TEMPERATURE,
+                target, now.minusHours(3), 10.0)), now);
+        var started = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+            WeatherProvider.Request request = invocation.getArgument(0);
+            if (request.source() != WeatherSource.SHORT) {
+                return new WeatherProvider.Result(List.of(), false);
+            }
+            started.countDown();
+            resume.await();
+            return new WeatherProvider.Result(List.of(new WeatherDatum(request.source(), request.location(),
+                    WeatherField.TEMPERATURE, target, request.release(), 13.0)), true);
+        });
+        var uri = URI.create("http://localhost:" + port + "/api/v1/weather/timeline?regionId=cache-test&date="
+                + target.toLocalDate());
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri).GET().build();
+            var response = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            try {
+                assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+                assertThat(json.readTree(response.get(2, TimeUnit.SECONDS).body())
+                        .at("/data/hourly/12:00/temperatureC").asDouble()).isEqualTo(10);
+            } finally {
+                resume.countDown();
+            }
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(store.findWeatherData(Set.of("19,37"), target, target.plusHours(1)).getFirst().value())
+                            .isEqualTo(13.0));
+        }
+    }
+
+    @Test
+    void coldTimeoutSchedulesOneSharedRetryAndWarmsTimelineWithoutPolling() throws Exception {
+        regions.save(new WeatherRegion("timeout-test", "재시도 테스트", true, 19, 36, null, null));
+        var calls = new AtomicInteger();
+        var target = now.plusDays(1).withHour(12).withMinute(0);
+        when(provider.fetchWeatherData(any())).thenAnswer(invocation -> {
+            WeatherProvider.Request request = invocation.getArgument(0);
+            if (request.source() != WeatherSource.SHORT) {
+                return new WeatherProvider.Result(List.of(), false);
+            }
+            if (calls.incrementAndGet() == 1) {
+                throw new WeatherProviderException(
+                        WeatherProviderException.Reason.TIMEOUT, false, 300);
+            }
+            var value = new WeatherDatum(request.source(), request.location(), WeatherField.TEMPERATURE,
+                    target, request.release(), 11.0);
+            return new WeatherProvider.Result(List.of(value), true);
+        });
+        var uri = URI.create("http://localhost:" + port + "/api/v1/weather/timeline?regionId=timeout-test&date="
+                + target.toLocalDate());
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri).GET().build();
+            var first = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(first.statusCode()).isEqualTo(503);
+            long retryAfter = first.headers().firstValueAsLong("Retry-After").orElseThrow();
+            assertThat(retryAfter).isBetween(1L, 12L);
+            assertThat(json.readTree(first.body()).at("/error/retryAfterSeconds").asLong()).isEqualTo(retryAfter);
+            assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(503);
+            assertThat(calls.get()).isOne();
+            await().atMost(Duration.ofSeconds(12)).untilAsserted(() ->
+                    assertThat(store.findWeatherData(Set.of("19,36"), target, target.plusHours(1))).hasSize(1));
+            assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+            assertThat(calls.get()).isEqualTo(2);
         }
     }
 
@@ -378,6 +455,11 @@ class TodayWeatherIntegrationTest {
         assertThat(get("?regionId=http-sun-partial").statusCode()).isEqualTo(200);
         assertThat(calls.get()).isEqualTo(1);
         when(clock.instant()).thenReturn(now.plusMinutes(5).toInstant());
+        var immediate = json.readTree(get("?regionId=http-sun-partial").body()).path("data").path("daily");
+        assertThat(immediate.path("sunsetAt").isNull()).isTrue();
+        await().atMost(Duration.ofSeconds(4)).untilAsserted(() ->
+                assertThat(json.readTree(get("?regionId=http-sun-partial").body())
+                        .at("/data/daily/sunsetAt").isNull()).isFalse());
         var completed = json.readTree(get("?regionId=http-sun-partial").body()).path("data").path("daily");
         assertThat(completed.path("sunriseAt").isNull()).isFalse();
         assertThat(completed.path("sunsetAt").isNull()).isFalse();

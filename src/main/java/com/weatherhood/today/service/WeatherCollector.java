@@ -2,9 +2,9 @@ package com.weatherhood.today.service;
 
 import static com.weatherhood.today.service.WeatherSchedule.KST;
 
+import com.weatherhood.today.client.WeatherProvider;
 import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.client.WeatherProvider.Result;
-import com.weatherhood.today.client.WeatherProvider;
 import com.weatherhood.today.dto.WeatherDatum;
 import com.weatherhood.today.dto.WeatherSource;
 import com.weatherhood.today.entity.WeatherRegion;
@@ -15,10 +15,12 @@ import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +31,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -40,10 +43,52 @@ import org.springframework.stereotype.Service;
  * 요청이 발생했을 때 필요한 공급 자료를 수집하고 저장하는 서비스.
  *
  * <p>동일 자료의 진행 중 요청을 이 애플리케이션 인스턴스 안에서 공유한다.
- * 전체 수집 대기 예산은 5초이며 호출당 2초를 확보할 수 없으면 새로운 호출을 시작하지 않는다. 공급처 실패는 부분 수집으로 처리하지만 내부 저장 실패는 업무 오류와 구분한다.
+ * 전체 수집 대기 예산은 5초이며 공급 자료별 호출 시간을 확보할 수 없으면 새로운 호출을 시작하지 않는다.
+ * 공급처 실패는 부분 수집으로 처리하지만 내부 저장 실패는 업무 오류와 구분한다.
  */
 @Service
 public class WeatherCollector {
+    private static final int RETRY_DELAY_SECONDS = 7;
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    private enum CollectionMode {
+        COLD, REFRESH, RETRY
+    }
+
+    private final ConcurrentMap<Request, Long> pendingRetries = new ConcurrentHashMap<>();
+    private final Set<String> backgroundJobs = ConcurrentHashMap.newKeySet();
+
+    /**
+     * 같은 조회의 백그라운드 작업을 진행 중 한 번만 실행한다.
+     *
+     * @param key 조회 종류·위치·대상일 식별자
+     * @param refresh 요청으로 시작하는 갱신
+     */
+    public void refreshInBackground(String key, Runnable refresh) {
+        if (backgroundJobs.add(key)) {
+            executor.execute(() -> {
+                try {
+                    refresh.run();
+                } finally {
+                    backgroundJobs.remove(key);
+                }
+            });
+        }
+    }
+
+    /**
+     * 예약된 재시도의 응답 대기 시간을 계산한다.
+     *
+     * @param locations 해당 조회의 공급 위치들
+     * @return 예약된 재시도의 수집 시간까지 포함한 권장 재조회 지연
+     */
+    public Long retryAfterSeconds(Set<String> locations) {
+        long now = System.nanoTime();
+        return pendingRetries.entrySet().stream()
+                .filter(entry -> locations.contains(entry.getKey().location()))
+                .map(entry -> Math.max(1L, Math.ceilDiv(entry.getValue() - now, TimeUnit.SECONDS.toNanos(1))))
+                .min(Long::compare).orElse(null);
+    }
+
     private final WeatherRequestPlanner requestPlanner = new WeatherRequestPlanner();
     private final WeatherStore weatherStore;
     private final WeatherProvider provider;
@@ -82,6 +127,7 @@ public class WeatherCollector {
 
     @PreDestroy
     void close() {
+        timer.shutdownNow();
         executor.shutdownNow();
     }
 
@@ -97,31 +143,38 @@ public class WeatherCollector {
      */
     public List<WeatherDatum> collectRequiredWeatherData(WeatherRegion region, LocalDate date, OffsetDateTime now,
                                                          List<WeatherDatum> existing) {
-        return collectRequests(requestPlanner.planRequests(region, date, now, existing), now);
+        return collectToday(region, date, now, existing, true);
+    }
+
+    List<WeatherDatum> collectToday(WeatherRegion region, LocalDate date, OffsetDateTime now,
+                                    List<WeatherDatum> existing, boolean cold) {
+        return collectRequests(requestPlanner.planRequests(region, date, now, existing), now, cold);
     }
 
     /**
      * 주간 목록에 필요한 최신 단기예보와 오늘 오전을 포함한 전날 마지막 발표를 수집한다.
+     * @param cold 저장 예보가 없는 첫 조회 여부
      * @param grid 기상청 격자
      * @param now 한국 조회 시각
      */
-    public void refreshWeeklyForecast(String grid, OffsetDateTime now) {
+    public void refreshWeeklyForecast(String grid, OffsetDateTime now, boolean cold) {
         var latest = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.SHORT, now);
         var baseline = now.toLocalDate().atStartOfDay(KST).minusHours(1).toOffsetDateTime();
         var releases = Stream.of(latest, baseline).distinct()
                 .map(release -> new Request(WeatherSource.SHORT, grid, release)).toList();
-        collectRequests(releases, now);
+        collectRequests(releases, now, cold);
     }
 
     /** 요청한 미래 날짜를 위해 현재 발표된 예보를 갱신한다.
+     * @param cold 저장 예보가 없는 첫 조회 여부
      * @param grid 기상 격자
      * @param now 요청 시각
      */
-    public void refreshTimelineForecast(String grid, OffsetDateTime now) {
+    public void refreshTimelineForecast(String grid, OffsetDateTime now, boolean cold) {
         var requests = Stream.of(WeatherSource.SHORT, WeatherSource.ULTRA)
                 .map(source -> new Request(source, grid, WeatherSchedule.resolveLatestReleaseTime(source, now)))
                 .toList();
-        collectRequests(requests, now);
+        collectRequests(requests, now, cold);
     }
 
     /** 날짜별 일출·일몰을 기존 발표 단위 재시도 정책에 따라 조회한다.
@@ -130,11 +183,19 @@ public class WeatherCollector {
      * @param now 요청 시각
      */
     public void refreshTimelineSun(String location, OffsetDateTime start, OffsetDateTime now) {
-        collectRequests(List.of(new Request(WeatherSource.SUN, location, start)), now);
+        refreshTimelineSun(location, start, now, System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
     }
 
-    private List<WeatherDatum> collectRequests(List<Request> requests, OffsetDateTime now) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    void refreshTimelineSun(String location, OffsetDateTime start, OffsetDateTime now, long deadline) {
+        collectRequests(List.of(new Request(WeatherSource.SUN, location, start)), now, false, deadline);
+    }
+
+    private List<WeatherDatum> collectRequests(List<Request> requests, OffsetDateTime now, boolean cold) {
+        return collectRequests(requests, now, cold, System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
+    }
+
+    private List<WeatherDatum> collectRequests(List<Request> requests, OffsetDateTime now, boolean cold,
+                                               long deadline) {
         Queue<Request> jobs = new ConcurrentLinkedQueue<>(requests);
         List<WeatherDatum> acquired = new CopyOnWriteArrayList<>();
         List<Future<?>> workers = new ArrayList<>();
@@ -143,7 +204,8 @@ public class WeatherCollector {
                 Request job;
                 while (!Thread.currentThread().isInterrupted()
                         && deadline - System.nanoTime() >= TimeUnit.SECONDS.toNanos(2) && (job = jobs.poll()) != null) {
-                    acquired.addAll(fetchRequiredWeatherData(job, now, deadline));
+                    acquired.addAll(fetchRequiredWeatherData(job, now, deadline,
+                            cold ? CollectionMode.COLD : CollectionMode.REFRESH));
                 }
             }));
         }
@@ -152,7 +214,11 @@ public class WeatherCollector {
         return List.copyOf(acquired);
     }
 
-    private List<WeatherDatum> fetchRequiredWeatherData(Request request, OffsetDateTime now, long deadline) {
+    private List<WeatherDatum> fetchRequiredWeatherData(Request request, OffsetDateTime now, long deadline,
+                                                       CollectionMode mode) {
+        if (mode != CollectionMode.RETRY && pendingRetries.containsKey(request)) {
+            return List.of();
+        }
         Instant barrier = providerBlockedUntil.get(request.provider());
         if (barrier != null && barrier.isAfter(now.toInstant())) {
             return List.of();
@@ -167,9 +233,10 @@ public class WeatherCollector {
             return awaitExistingRequest(existingFlight, deadline);
         }
         Semaphore semaphore = providerPermits.get(request.provider());
+        long startedAt = System.nanoTime();
         boolean permit = false;
         try {
-            long wait = deadline - System.nanoTime() - TimeUnit.SECONDS.toNanos(2);
+            long wait = deadline - System.nanoTime() - TimeUnit.SECONDS.toNanos(request.timeoutSeconds());
             if (wait < 0) {
                 return List.of();
             }
@@ -202,7 +269,13 @@ public class WeatherCollector {
                 providerBlockedUntil.put(request.provider(),
                         exception.isAuthenticationFailure() ? Instant.MAX : retry.toInstant());
             }
-            weatherStore.recordCollectionAttempt(request.key(), now, retry, false);
+            if (mode == CollectionMode.COLD && !exception.isProviderWide()
+                    && exception.reason() == WeatherProviderException.Reason.TIMEOUT) {
+                var failedAt = now.plusNanos(System.nanoTime() - startedAt);
+                scheduleTimeoutRetry(request, failedAt);
+            } else {
+                weatherStore.recordCollectionAttempt(request.key(), now, retry, false);
+            }
             currentFlight.complete(List.of());
             return List.of();
         } catch (InterruptedException exception) {
@@ -217,6 +290,28 @@ public class WeatherCollector {
             }
             currentFlight.complete(List.of());
             inFlightRequests.remove(request.key(), currentFlight);
+        }
+    }
+
+    private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt) {
+        var due = failedAt.plusSeconds(RETRY_DELAY_SECONDS).truncatedTo(ChronoUnit.MICROS);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(RETRY_DELAY_SECONDS + request.timeoutSeconds() + 1);
+        if (pendingRetries.putIfAbsent(request, until) != null) {
+            return;
+        }
+        try {
+            weatherStore.recordCollectionAttempt(request.key(), failedAt, due, false);
+            timer.schedule(() -> executor.execute(() -> {
+                try {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    fetchRequiredWeatherData(request, due, deadline, CollectionMode.RETRY);
+                } finally {
+                    pendingRetries.remove(request);
+                }
+            }), RETRY_DELAY_SECONDS, TimeUnit.SECONDS);
+        } catch (RuntimeException exception) {
+            pendingRetries.remove(request);
+            throw exception;
         }
     }
 
