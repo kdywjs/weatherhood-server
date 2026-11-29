@@ -99,7 +99,7 @@ class WeatherCollectorUnitTest {
         allowReservations();
         var sunrise = new WeatherDatum(WeatherSource.SUN, SUN, WeatherField.SUNRISE, MIDNIGHT, MIDNIGHT,
                 new SunEvent(MIDNIGHT.plusHours(7), "서울", 37.5, 127.0));
-        when(store.startCollectionAttempt(SUN_REQUEST)).thenReturn(83L);
+        when(store.startCollectionAttempt(SUN_REQUEST, null)).thenReturn(83L);
         when(provider.fetchWeatherData(SUN_REQUEST)).thenReturn(new Result(List.of(sunrise), true));
 
         assertThat(collector.collectRequiredWeatherData(SUN_ONLY, NOW.toLocalDate(), NOW, List.of()))
@@ -155,7 +155,7 @@ class WeatherCollectorUnitTest {
         when(provider.fetchWeatherData(any())).thenReturn(EMPTY);
         when(provider.fetchWeatherData(land))
                 .thenThrow(new WeatherProviderException(Reason.AUTHENTICATION, true, 0));
-        when(store.startCollectionAttempt(land)).thenReturn(11L);
+        when(store.startCollectionAttempt(land, null)).thenReturn(11L);
 
         collector.refreshWeeklyForecast(GRID, land.location(), temperatures.location(), NOW, true);
         collector.refreshWeeklyForecast(GRID, land.location(), temperatures.location(), NOW.plusMinutes(1), true);
@@ -193,8 +193,8 @@ class WeatherCollectorUnitTest {
                 "clear");
         var temperature = new WeatherDatum(WeatherSource.ULTRA, GRID, WeatherField.TEMPERATURE, MIDNIGHT,
                 ultraRequest.release(), 7.0);
-        when(store.startCollectionAttempt(shortRequest)).thenReturn(51L);
-        when(store.startCollectionAttempt(ultraRequest)).thenReturn(52L);
+        when(store.startCollectionAttempt(shortRequest, null)).thenReturn(51L);
+        when(store.startCollectionAttempt(ultraRequest, null)).thenReturn(52L);
         when(provider.fetchWeatherData(shortRequest)).thenReturn(new Result(List.of(sky), false));
         when(provider.fetchWeatherData(ultraRequest)).thenReturn(new Result(List.of(temperature), true));
 
@@ -211,7 +211,7 @@ class WeatherCollectorUnitTest {
     void propagatesUnexpectedProviderFailureWithRetainedCauseAndRecordsInternalError() {
         allowReservations();
         var cause = new IllegalStateException("unexpected provider problem");
-        when(store.startCollectionAttempt(SUN_REQUEST)).thenReturn(17L);
+        when(store.startCollectionAttempt(SUN_REQUEST, null)).thenReturn(17L);
         when(provider.fetchWeatherData(SUN_REQUEST)).thenThrow(cause);
 
         assertThatExceptionOfType(WeatherCollectionException.class)
@@ -227,6 +227,8 @@ class WeatherCollectorUnitTest {
     void coldTimeoutSchedulesOneRetryAndReportsItsDelayForTheAffectedLocation() {
         allowReservations();
         var completedRetry = new CountDownLatch(1);
+        when(store.startCollectionAttempt(SUN_REQUEST, null)).thenReturn(41L);
+        when(store.startCollectionAttempt(SUN_REQUEST, 41L)).thenReturn(42L);
         var attempts = new AtomicInteger();
         when(provider.fetchWeatherData(SUN_REQUEST)).thenAnswer(invocation -> {
             if (attempts.incrementAndGet() == 1) {
@@ -237,7 +239,7 @@ class WeatherCollectorUnitTest {
         doAnswer(invocation -> {
             completedRetry.countDown();
             return null;
-        }).when(store).finishCollectionAttempt(0L, "FAILURE", "NO_DATA");
+        }).when(store).finishCollectionAttempt(42L, "FAILURE", "NO_DATA");
 
         assertThat(collector.collectRequiredWeatherData(SUN_ONLY, NOW.toLocalDate(), NOW, List.of())).isEmpty();
         assertThat(collector.retryAfterSeconds(Set.of(SUN))).isBetween(1L, 10L);
@@ -247,7 +249,8 @@ class WeatherCollectorUnitTest {
 
         waitFor(completedRetry);
         assertThat(attempts).hasValue(2);
-        verify(store).finishCollectionAttempt(0L, "FAILURE", "TIMEOUT");
+        verify(store).finishCollectionAttempt(41L, "FAILURE", "TIMEOUT");
+        verify(store).startCollectionAttempt(SUN_REQUEST, 41L);
     }
 
     @ParameterizedTest

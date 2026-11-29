@@ -124,19 +124,5 @@ Docker가 실행 중이어야 한다. 테스트에서는 `@ServiceConnection`이
 
 ## 날씨 수집과 응답 지표 조회
 
-서버 PostgreSQL에서 다음 쿼리를 실행한다. 집계는 V6 마이그레이션 적용 이후부터 시작하며 날짜는 한국 시간 기준이다.
-
-```sql
--- 최근 수집 시도. 같은 격자와 발표를 재시도하면 별도 행이다.
-select started_at at time zone 'Asia/Seoul' as started_kst,
-       finished_at - started_at as duration, provider, source, location, issued, outcome, failure_reason
-from weather_collection_attempt order by started_at desc limit 50;
-
--- 공급처·자료별 실패율(%), 부분 수집, 종료 기록이 없는 시도
-select * from weather_collection_daily order by day desc, provider, source;
-
--- 오늘·주간·타임라인 API별 전체 응답, 503 건수와 비율(%)
-select * from weather_api_daily order by day desc, endpoint;
-```
-
-수집 결과는 공급 클라이언트의 반환 기준이다. HTTP 집계는 앱 서버에 도달한 오늘·주간·타임라인 GET 요청을 대상으로 한다. 프록시 자체에서 반환한 오류와 서버 DB 장애로 집계 저장에 실패한 응답은 포함되지 않는다.
+공급처·제품별 호출, 실패, 타임아웃과 자동 재시도 성공률, 오늘·주간·타임라인 API별 HTTP 503 비율은
+[날씨 운영 지표 조회](docs/weather-metrics.md)의 24시간·7일 SQL로 확인한다. 기존 한국 날짜별 집계 조회도 같은 문서를 따른다.

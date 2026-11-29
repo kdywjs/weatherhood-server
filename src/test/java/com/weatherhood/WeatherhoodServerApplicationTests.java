@@ -65,9 +65,10 @@ class WeatherhoodServerApplicationTests {
                 names.add(tables.getString(1));
             }
             assertThat(names).contains("flyway_schema_history", "weather_value", "weather_region",
-                    "weather_collection", "user_account", "user_session", "login_challenge", "saved_region");
+                    "weather_collection", "user_account", "user_session", "login_challenge", "saved_region",
+                    "weather_api_response_event", "weather_metrics_epoch");
         }
-        assertThat(flyway.info().current().getVersion().toString()).isEqualTo("8");
+        assertThat(flyway.info().current().getVersion().toString()).isEqualTo("9");
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
         assertThat(entityManagerFactory.isOpen()).isTrue();
         assertThat(entityManagerFactory.getMetamodel().getEntities()).hasSize(6);
