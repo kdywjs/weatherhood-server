@@ -183,8 +183,8 @@ class WeatherStoreTest {
         when(entityManager.createNativeQuery(anyString())).thenReturn(finish);
         when(start.getSingleResult()).thenReturn(57L);
 
-        long attempt = store.startCollectionAttempt(new Request(WeatherSource.SHORT, GRID, ISSUE), 12L);
-        store.finishCollectionAttempt(attempt, "FAILURE", "TIMEOUT");
+        long attempt = store.startCollectionAttempt(new Request(WeatherSource.SHORT, GRID, ISSUE), 12L, START);
+        store.finishCollectionAttempt(attempt, "FAILURE", "TIMEOUT", START.plusSeconds(2));
 
         assertThat(attempt).isEqualTo(57L);
         verify(start).setParameter("provider", "kma");
@@ -192,9 +192,11 @@ class WeatherStoreTest {
         verify(start).setParameter("location", GRID);
         verify(start).setParameter("issued", ISSUE);
         verify(start).setParameter("retryOfAttemptId", 12L);
+        verify(start).setParameter("startedAt", START);
         verify(finish).setParameter("id", 57L);
         verify(finish).setParameter("outcome", "FAILURE");
         verify(finish).setParameter("reason", "TIMEOUT");
+        verify(finish).setParameter("finishedAt", START.plusSeconds(2));
         verify(finish).executeUpdate();
     }
 

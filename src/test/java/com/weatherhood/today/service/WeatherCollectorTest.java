@@ -49,7 +49,8 @@ class WeatherCollectorTest {
             }
             return new Result(List.of(), false);
         };
-        WeatherCollector collector = new WeatherCollector(store, provider, 1000, 500, 10000);
+        WeatherCollector collector = new WeatherCollector(store, provider,
+                mock(WeatherCollectionMetrics.class), 1000, 500, 10000);
         try {
             var stored = collector.collectRequiredWeatherData(region, first.toLocalDate(), first, List.of());
             assertThat(historicalCalls.get()).isEqualTo(1);

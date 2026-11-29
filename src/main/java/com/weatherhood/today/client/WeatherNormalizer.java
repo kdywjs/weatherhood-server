@@ -14,6 +14,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import tools.jackson.databind.JsonNode;
 
@@ -120,29 +121,40 @@ public final class WeatherNormalizer {
      * @return 유효하게 정규화된 자료 목록
      */
     public static List<WeatherDatum> normalizeKmaItems(WeatherSource source, String location, JsonNode items) {
+        return normalizeKmaResponse(source, location, items, null).values();
+    }
+
+    static WeatherProvider.Result normalizeKmaResponse(WeatherSource source, String location, JsonNode items,
+                                                        OffsetDateTime release) {
         List<WeatherDatum> result = new ArrayList<>();
+        boolean complete = true;
         for (JsonNode item : items) {
+            WeatherField field = resolveField(source, item.path("category").asString());
+            if (field == null) {
+                continue;
+            }
             try {
                 OffsetDateTime issued = parseProviderDateTime(item.path("baseDate").asString(),
                         item.path("baseTime").asString());
+                if (release != null && !issued.equals(release)
+                        && !(source == WeatherSource.ULTRA && issued.equals(release.minusMinutes(30)))) {
+                    continue;
+                }
                 OffsetDateTime target = source == WeatherSource.OBSERVATION ? issued
                         : parseProviderDateTime(item.path("fcstDate").asString(), item.path("fcstTime").asString());
                 JsonNode rawNode = item.path(source == WeatherSource.OBSERVATION ? "obsrValue" : "fcstValue");
                 String raw = rawNode.isNull() || rawNode.isMissingNode() ? null : rawNode.asString();
-                String category = item.path("category").asString();
-                WeatherField field = resolveField(source, category);
-                if (field == null) {
-                    continue;
-                }
                 Object value = normalizeValue(source, field, raw, target);
-                if (value != null) {
+                if (value == null) {
+                    complete = false;
+                } else {
                     result.add(new WeatherDatum(source, location, field, target, issued, value));
                 }
             } catch (DateTimeException ignored) {
-                // A malformed item must not discard valid sibling items.
+                complete = false;
             }
         }
-        return result;
+        return new WeatherProvider.Result(result, complete && !result.isEmpty());
     }
 
     /**
@@ -153,12 +165,22 @@ public final class WeatherNormalizer {
      * @return 유효하게 정규화된 자료 목록
      */
     public static List<WeatherDatum> normalizeAirQualityItems(String station, JsonNode items) {
+        return normalizeAirQualityResponse(station, items, OffsetDateTime.MIN).values();
+    }
+
+    static WeatherProvider.Result normalizeAirQualityResponse(String station, JsonNode items, OffsetDateTime release) {
         List<WeatherDatum> result = new ArrayList<>();
+        var latestFields = EnumSet.noneOf(WeatherField.class);
+        OffsetDateTime latest = OffsetDateTime.MIN;
         for (JsonNode item : items) {
             try {
                 String measurementTime = item.path("dataTime").asString();
                 OffsetDateTime end = parseProviderDateTime(measurementTime.substring(0, 10).replace("-", ""),
                         measurementTime.substring(11, 16).replace(":", ""));
+                if (end.isAfter(latest)) {
+                    latest = end;
+                    latestFields.clear();
+                }
                 for (String key : List.of("pm10", "pm25")) {
                     String flag = item.path(key + "Flag").asString("");
                     if (!flag.isBlank()) {
@@ -173,16 +195,19 @@ public final class WeatherNormalizer {
                         default -> null;
                     };
                     if (number != null || grade != null) {
-                        result.add(new WeatherDatum(WeatherSource.AIR, station,
-                                key.equals("pm10") ? WeatherField.PM10 : WeatherField.PM25, end, end,
+                        WeatherField field = key.equals("pm10") ? WeatherField.PM10 : WeatherField.PM25;
+                        result.add(new WeatherDatum(WeatherSource.AIR, station, field, end, end,
                                 new PollutantReading(number, grade, end.minusHours(1), end)));
+                        if (end.equals(latest)) {
+                            latestFields.add(field);
+                        }
                     }
                 }
             } catch (DateTimeException | IndexOutOfBoundsException ignored) {
                 // Skip only the malformed measurement; preserve the rest of the response.
             }
         }
-        return result;
+        return new WeatherProvider.Result(result, !latest.isBefore(release) && latestFields.size() == 2);
     }
 
     private static WeatherField resolveField(WeatherSource source, String category) {

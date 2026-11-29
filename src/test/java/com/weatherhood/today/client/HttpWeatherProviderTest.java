@@ -128,6 +128,23 @@ class HttpWeatherProviderTest {
     }
 
     @Test
+    void marksShortForecastPartialWhenAReportedTemperatureSlotIsMalformed() throws Exception {
+        http.respond(200, envelope("00", """
+                {"totalCount":2,"items":{"item":[
+                    {"baseDate":"20261115","baseTime":"1200","category":"TMP",
+                     "fcstDate":"20261115","fcstTime":"1300","fcstValue":"9"},
+                    {"baseDate":"20261115","baseTime":"1200","category":"TMP",
+                     "fcstDate":"20261115","fcstTime":"1400","fcstValue":"invalid"}
+                ]}}
+                """), Map.of());
+
+        var result = provider.fetchWeatherData(new Request(WeatherSource.SHORT, "60,127", RELEASE));
+
+        assertThat(result.values()).extracting(WeatherDatum::value).containsExactly(9.0);
+        assertThat(result.complete()).isFalse();
+    }
+
+    @Test
     void ultraForecastAcceptsThirtyMinuteEarlierReleaseButDropsOlderData() throws Exception {
         http.respond(200, envelope("00", """
                 {"totalCount":2,"items":{"item":[
@@ -149,19 +166,39 @@ class HttpWeatherProviderTest {
     void airQualityCompletenessRequiresRecentDataAndMatchingCount(String time, int count, boolean complete)
             throws Exception {
         http.respond(200, envelope("00", """
-                {"totalCount":%d,"items":[{"dataTime":"2026-11-15 %s","pm10Value":"21","pm10Grade1h":"1"}]}
+                {"totalCount":%d,"items":[{"dataTime":"2026-11-15 %s","pm10Value":"21","pm10Grade1h":"1",
+                  "pm25Value":"11","pm25Grade1h":"2"}]}
                 """.formatted(count, time)), Map.of());
 
         var result = provider.fetchWeatherData(AIR);
 
         var measuredAt = OffsetDateTime.parse("2026-11-15T" + time + ":00+09:00");
         assertThat(result.complete()).isEqualTo(complete);
-        assertThat(result.values()).containsExactly(new WeatherDatum(WeatherSource.AIR, "종로구", WeatherField.PM10,
-                measuredAt, measuredAt, new PollutantReading(21.0, "good", measuredAt.minusHours(1), measuredAt)));
+        assertThat(result.values()).containsExactly(
+                new WeatherDatum(WeatherSource.AIR, "종로구", WeatherField.PM10, measuredAt, measuredAt,
+                        new PollutantReading(21.0, "good", measuredAt.minusHours(1), measuredAt)),
+                new WeatherDatum(WeatherSource.AIR, "종로구", WeatherField.PM25, measuredAt, measuredAt,
+                        new PollutantReading(11.0, "moderate", measuredAt.minusHours(1), measuredAt)));
         var sent = http.sentRequest();
         assertThat(sent.uri().getPath()).isEqualTo("/air/getMsrstnAcctoRltmMesureDnsty");
         assertThat(sent.uri().getRawQuery()).contains("serviceKey=private-air%2Bkey", "returnType=json",
                 "stationName=%EC%A2%85%EB%A1%9C%EA%B5%AC", "dataTerm=DAILY", "ver=1.4");
+    }
+
+    @Test
+    void preservesAirReadingsButMarksTheLatestIncompleteIfAFineParticleSensorIsFlagged() throws Exception {
+        http.respond(200, envelope("00", """
+                {"totalCount":2,"items":[
+                  {"dataTime":"2026-11-15 13:00","pm10Value":"21","pm25Value":"17","pm25Flag":"점검"},
+                  {"dataTime":"2026-11-15 12:00","pm10Value":"20","pm25Value":"16"}
+                ]}
+                """), Map.of());
+
+        var result = provider.fetchWeatherData(AIR);
+
+        assertThat(result.complete()).isFalse();
+        assertThat(result.values()).extracting(WeatherDatum::field)
+                .containsExactly(WeatherField.PM10, WeatherField.PM10, WeatherField.PM25);
     }
 
     @Test
