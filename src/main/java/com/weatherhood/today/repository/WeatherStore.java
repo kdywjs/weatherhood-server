@@ -229,17 +229,18 @@ public class WeatherStore {
     /**
      * 공급처 호출 직전의 실제 시각과 대상 발표를 기록한다.
      * @param request 수집 대상
+     * @param retryOfAttemptId 자동 재시도를 예약한 최초 타임아웃 시도의 ID, 일반 시도는 null
      * @return 이번 시도의 식별자
      */
     @Transactional
-    public long startCollectionAttempt(Request request) {
+    public long startCollectionAttempt(Request request, Long retryOfAttemptId) {
         return (Long) entityManager.createNativeQuery("""
-                        insert into weather_collection_attempt(provider, source, location, issued)
-                        values(:provider, :source, :location, :issued) returning id
+                        insert into weather_collection_attempt(provider, source, location, issued, retry_of_attempt_id)
+                        values(:provider, :source, :location, :issued, :retryOfAttemptId) returning id
                         """, Long.class)
                 .setParameter("provider", request.provider()).setParameter("source", request.source().name())
                 .setParameter("location", request.location()).setParameter("issued", request.release())
-                .getSingleResult();
+                .setParameter("retryOfAttemptId", retryOfAttemptId).getSingleResult();
     }
 
     /**

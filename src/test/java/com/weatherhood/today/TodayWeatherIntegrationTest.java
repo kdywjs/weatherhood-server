@@ -76,7 +76,7 @@ class TodayWeatherIntegrationTest {
     void removeTestRegions() {
         regions.deleteAllById(
                 List.of("http-partial", "http-historical", "unsupported", "unmapped", "http-sun", "http-sun-partial",
-                        "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test"));
+                        "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test", "cache-failed"));
     }
 
     HttpResponse<String> get(String query) throws Exception {
@@ -138,7 +138,10 @@ class TodayWeatherIntegrationTest {
             assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(503);
             assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(503);
         }
-        assertThat(query.query(Long.class).single()).isEqualTo(before + 2);
+        await().untilAsserted(() -> assertThat(query.query(Long.class).single()).isEqualTo(before + 2));
+        assertThat(jdbc.sql("""
+                select count(*) from weather_api_response_event where endpoint=? and status=503
+                """).param(path).query(Long.class).single()).isEqualTo(before + 2);
         var attempts = jdbc.sql("""
                 select outcome from weather_collection_attempt
                 where location='19,32' and failure_reason='NO_DATA' and finished_at >= started_at
@@ -154,7 +157,7 @@ class TodayWeatherIntegrationTest {
             assertThat(client.send(HttpRequest.newBuilder(uri).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
         }
-        assertThat(totals.query(Long.class).single()).isEqualTo(previousTotal + 1);
+        await().untilAsserted(() -> assertThat(totals.query(Long.class).single()).isEqualTo(previousTotal + 1));
         assertThat(query.query(Long.class).single()).isEqualTo(before + 2);
         assertThat(jdbc.sql("select count(*) from weather_collection_attempt where location='19,32'")
                 .query(Long.class).single()).isEqualTo(2);
@@ -236,6 +239,31 @@ class TodayWeatherIntegrationTest {
     }
 
     @Test
+    void failedBackgroundRefreshDoesNotCountAsTimeline503() throws Exception {
+        regions.save(new WeatherRegion("cache-failed", "갱신 실패 테스트", true, 19, 38, null, null));
+        var target = now.plusDays(1).withHour(12).withMinute(0);
+        store.saveWeatherData(List.of(new WeatherDatum(WeatherSource.SHORT, "19,38", WeatherField.TEMPERATURE,
+                target, now.minusHours(3), 10.0)), now);
+        var since = jdbc.sql("select clock_timestamp()").query(OffsetDateTime.class).single();
+        var uri = URI.create("http://localhost:" + port + "/api/v1/weather/timeline?regionId=cache-failed&date="
+                + target.toLocalDate());
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(HttpRequest.newBuilder(uri).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(response.body()).at("/data/hourly/12:00/temperatureC").asDouble()).isEqualTo(10);
+        }
+
+        await().untilAsserted(() -> assertThat(jdbc.sql("""
+                select outcome from weather_collection_attempt
+                where location='19,38' and source='SHORT' and failure_reason='NO_DATA'
+                """).query(String.class).list()).containsExactly("FAILURE"));
+        await().untilAsserted(() -> assertThat(jdbc.sql("""
+                select status from weather_api_response_event
+                where endpoint='/api/v1/weather/timeline' and response_at >= ?
+                """).param(since).query(Integer.class).list()).containsExactly(200));
+    }
+
+    @Test
     void coldTimeoutSchedulesOneSharedRetryAndWarmsTimelineWithoutPolling() throws Exception {
         regions.save(new WeatherRegion("timeout-test", "재시도 테스트", true, 19, 36, null, null));
         var calls = new AtomicInteger();
@@ -269,6 +297,15 @@ class TodayWeatherIntegrationTest {
             assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
             assertThat(calls.get()).isEqualTo(2);
         }
+
+        assertThat(jdbc.sql("""
+                select original.failure_reason
+                from weather_collection_attempt retry
+                join weather_collection_attempt original on original.id=retry.retry_of_attempt_id
+                where retry.location='19,36' and retry.source='SHORT' and retry.outcome='SUCCESS'
+                    and original.provider=retry.provider and original.source=retry.source
+                    and original.location=retry.location and original.issued=retry.issued
+                """).query(String.class).list()).containsExactly("TIMEOUT");
     }
 
     @Test
@@ -327,6 +364,7 @@ class TodayWeatherIntegrationTest {
 
     @Test
     void errorsDistinguishInputUnknownUnsupportedAndUnavailable() throws Exception {
+        var since = jdbc.sql("select clock_timestamp()").query(OffsetDateTime.class).single();
         assertThat(get("").statusCode()).isEqualTo(400);
         assertThat(get("?regionId=").statusCode()).isEqualTo(400);
         assertThat(get("?regionId=a&regionId=b").statusCode()).isEqualTo(400);
@@ -337,6 +375,10 @@ class TodayWeatherIntegrationTest {
         var response = get("?regionId=unmapped");
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(response.body()).contains("WEATHER_UNAVAILABLE", "\"retryAfterSeconds\":null");
+        await().untilAsserted(() -> assertThat(jdbc.sql("""
+                select status from weather_api_response_event
+                where endpoint='/api/v1/weather/today' and response_at >= ?
+                """).param(since).query(Integer.class).list()).containsExactlyInAnyOrder(400, 400, 400, 404, 422, 503));
     }
 
     @Test

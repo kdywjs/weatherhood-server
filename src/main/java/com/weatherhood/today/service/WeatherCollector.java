@@ -216,7 +216,7 @@ public class WeatherCollector {
                 while (!Thread.currentThread().isInterrupted()
                         && deadline - System.nanoTime() >= TimeUnit.SECONDS.toNanos(2) && (job = jobs.poll()) != null) {
                     acquired.addAll(fetchRequiredWeatherData(job, now, deadline,
-                            cold ? CollectionMode.COLD : CollectionMode.REFRESH));
+                            cold ? CollectionMode.COLD : CollectionMode.REFRESH, null));
                 }
             }));
         }
@@ -226,7 +226,7 @@ public class WeatherCollector {
     }
 
     private List<WeatherDatum> fetchRequiredWeatherData(Request request, OffsetDateTime now, long deadline,
-                                                       CollectionMode mode) {
+                                                       CollectionMode mode, Long retryOfAttemptId) {
         if (mode != CollectionMode.RETRY && pendingRetries.containsKey(request)) {
             return List.of();
         }
@@ -245,6 +245,7 @@ public class WeatherCollector {
         Semaphore semaphore = providerPermits.get(request.provider());
         long startedAt = System.nanoTime();
         boolean permit = false;
+        long attemptId = 0;
         try {
             long wait = deadline - System.nanoTime() - TimeUnit.SECONDS.toNanos(request.timeoutSeconds());
             if (wait < 0) {
@@ -270,7 +271,8 @@ public class WeatherCollector {
                 markProviderBlocked(request.provider(), now.toLocalDate().plusDays(1).atStartOfDay(KST).toInstant());
                 return List.of();
             }
-            return fetchAndStore(request, now, currentFlight);
+            attemptId = weatherStore.startCollectionAttempt(request, retryOfAttemptId);
+            return fetchAndStore(request, now, currentFlight, attemptId);
         } catch (WeatherProviderException exception) {
             OffsetDateTime retry = now.plusSeconds(Math.max(300, exception.retryAfterSeconds()));
             if (exception.isProviderWide()) {
@@ -280,7 +282,7 @@ public class WeatherCollector {
             if (mode == CollectionMode.COLD && !exception.isProviderWide()
                     && exception.reason() == WeatherProviderException.Reason.TIMEOUT) {
                 var failedAt = now.plusNanos(System.nanoTime() - startedAt);
-                scheduleTimeoutRetry(request, failedAt);
+                scheduleTimeoutRetry(request, failedAt, attemptId);
             } else {
                 weatherStore.recordCollectionAttempt(request.key(), now, retry, false);
             }
@@ -311,7 +313,7 @@ public class WeatherCollector {
                 || providerBlockedUntil.getOrDefault(request.failureScope(), Instant.MIN).isAfter(at);
     }
 
-    private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt) {
+    private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt, long attemptId) {
         var due = failedAt.plusSeconds(RETRY_DELAY_SECONDS).truncatedTo(ChronoUnit.MICROS);
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(RETRY_DELAY_SECONDS + request.timeoutSeconds() + 1);
         if (pendingRetries.putIfAbsent(request, until) != null) {
@@ -322,7 +324,7 @@ public class WeatherCollector {
             timer.schedule(() -> executor.execute(() -> {
                 try {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                    fetchRequiredWeatherData(request, due, deadline, CollectionMode.RETRY);
+                    fetchRequiredWeatherData(request, due, deadline, CollectionMode.RETRY, attemptId);
                 } finally {
                     pendingRetries.remove(request);
                 }
@@ -385,22 +387,21 @@ public class WeatherCollector {
     }
 
     private List<WeatherDatum> fetchAndStore(Request request, OffsetDateTime now,
-                                             CompletableFuture<List<WeatherDatum>> currentFlight) {
-        long attempt = weatherStore.startCollectionAttempt(request);
+                                             CompletableFuture<List<WeatherDatum>> currentFlight, long attemptId) {
         Result result;
         try {
             result = provider.fetchWeatherData(request);
         } catch (WeatherProviderException exception) {
-            weatherStore.finishCollectionAttempt(attempt, "FAILURE", exception.reason().name());
+            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", exception.reason().name());
             throw exception;
         } catch (RuntimeException exception) {
-            weatherStore.finishCollectionAttempt(attempt, "FAILURE", "INTERNAL_ERROR");
+            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", "INTERNAL_ERROR");
             throw exception;
         }
         if (result.values().isEmpty()) {
-            weatherStore.finishCollectionAttempt(attempt, "FAILURE", "NO_DATA");
+            weatherStore.finishCollectionAttempt(attemptId, "FAILURE", "NO_DATA");
         } else {
-            weatherStore.finishCollectionAttempt(attempt, result.complete() ? "SUCCESS" : "PARTIAL", null);
+            weatherStore.finishCollectionAttempt(attemptId, result.complete() ? "SUCCESS" : "PARTIAL", null);
         }
         OffsetDateTime collected = OffsetDateTime.now(KST);
         weatherStore.saveWeatherData(result.values(), collected);
