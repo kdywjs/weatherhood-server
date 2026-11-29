@@ -66,6 +66,7 @@ class WeatherComposerTest {
                 new WeatherDatum(WeatherSource.AIR, "중구", WeatherField.PM25, CURRENT_HOUR, CURRENT_HOUR, pm10),
                 new WeatherDatum(WeatherSource.AIR, "마포구", WeatherField.PM25, CURRENT_HOUR, CURRENT_HOUR, pm25),
                 grid(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, oldHour, oldHour, 4.0),
+                grid(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, NOW.plusMinutes(5), NOW, 15.0),
                 grid(WeatherSource.SHORT, WeatherField.TEMPERATURE, CURRENT_HOUR.plusHours(1), CURRENT_HOUR, 11.0));
 
         var result = composer.composeTodayWeather(REGION, NOW.toLocalDate(), NOW, data);
@@ -86,9 +87,12 @@ class WeatherComposerTest {
                 grid(WeatherSource.SHORT, WeatherField.MIN, START.plusHours(6), START.minusHours(2), -5.0),
                 grid(WeatherSource.SHORT, WeatherField.MIN, START.plusHours(6), START.minusHours(1), 2.0),
                 grid(WeatherSource.SHORT, WeatherField.MIN, START.plusHours(6), START.plusHours(2), 4.0),
+                grid(WeatherSource.SHORT, WeatherField.MIN, START.plusHours(6), START.plusHours(5), null),
                 grid(WeatherSource.SHORT, WeatherField.MIN, START.plusHours(6), NOW.plusHours(1), 12.0),
                 grid(WeatherSource.ULTRA, WeatherField.MAX, START.plusHours(15), START.plusHours(2), 90.0),
                 grid(WeatherSource.SHORT, WeatherField.MAX, START.plusHours(15), START.plusHours(2), 13.0),
+                new WeatherDatum(WeatherSource.SUN, SUN, WeatherField.SUNRISE, START.minusDays(1), START,
+                        new SunEvent(sunrise.minusDays(1), "서울", 37.5, 127.0)),
                 sun(WeatherField.SUNRISE, SUN, START.plusHours(3), sunrise.minusDays(1)),
                 sun(WeatherField.SUNRISE, SUN, START.plusHours(2), null),
                 sun(WeatherField.SUNRISE, SUN, START.plusHours(1), sunrise.withOffsetSameInstant(ZoneOffset.UTC)),
