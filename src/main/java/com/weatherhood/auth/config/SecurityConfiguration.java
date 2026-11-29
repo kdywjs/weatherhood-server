@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.RequestCacheConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -45,9 +47,9 @@ public class SecurityConfiguration {
     SecurityFilterChain apiSecurity(HttpSecurity http, SessionService sessions,
                                     @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors)
             throws Exception {
-        return http.csrf(csrf -> csrf.disable()).cors(Customizer.withDefaults())
+        return http.csrf(AbstractHttpConfigurer::disable).cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .requestCache(cache -> cache.disable())
+                .requestCache(RequestCacheConfigurer::disable)
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/api/v1/me", "/api/v1/me/**", "/api/v1/auth/logout").authenticated()
                         .anyRequest().permitAll())
