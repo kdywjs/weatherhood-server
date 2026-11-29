@@ -74,11 +74,44 @@ class HttpWeatherProviderExceptionTest {
                     new KasiSunTimesClient("test-key", url));
             assertThatThrownBy(() -> provider.fetchWeatherData(REQUEST))
                     .isInstanceOfSatisfying(WeatherProviderException.class, exception -> {
-                        assertThat(exception.reason()).isEqualTo(Reason.UNAVAILABLE);
+                        assertThat(exception.reason()).isEqualTo(Reason.TIMEOUT);
                         assertThat(exception.isProviderWide()).isFalse();
                         assertThat(exception.retryAfterSeconds()).isEqualTo(300);
                     });
             assertThat(output.getAll()).contains("reason=TIMEOUT", "elapsedMs=", "httpStatus=0");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void shortForecastAcceptsResponseAfterTwoSeconds() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                Thread.sleep(2300);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            byte[] body = """
+                    {"response":{"header":{"resultCode":"00"},"body":{"totalCount":1,"items":{"item":[
+                    {"baseDate":"20261115","baseTime":"1100","category":"TMP","fcstDate":"20261116",
+                     "fcstTime":"1200","fcstValue":"12"}]}}}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var response = exchange.getResponseBody()) {
+                response.write(body);
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "test-key", "", url, "",
+                    new KasiSunTimesClient("", ""));
+            var request = new WeatherProvider.Request(WeatherSource.SHORT, "58,121",
+                    OffsetDateTime.parse("2026-11-15T11:00:00+09:00"));
+            assertThat(request.timeoutSeconds()).isEqualTo(4);
+            assertThat(provider.fetchWeatherData(request).complete()).isTrue();
         } finally {
             server.stop(0);
         }

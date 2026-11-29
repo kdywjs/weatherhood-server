@@ -19,6 +19,8 @@ public class WeatherProviderException extends RuntimeException {
          * 통신 실패 또는 공급처 일시 장애.
          */
         UNAVAILABLE,
+        /** 개별 공급 자료 응답 시간 초과. */
+        TIMEOUT,
         /**
          * 예상하지 못한 응답 형식.
          */

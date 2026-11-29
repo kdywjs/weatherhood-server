@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Service;
 
 /**
@@ -59,9 +60,11 @@ public class TodayWeatherService {
      */
     public TodayWeatherData getTodayWeather(String regionId) {
         OffsetDateTime now = OffsetDateTime.now(clock).atZoneSameInstant(KST).toOffsetDateTime();
-        var response = collectToday(regionId, now);
+        var region = findSupportedRegion(regionId);
+        var response = collectToday(region, now, false);
         if (WeatherComposer.hasNoWeatherData(response)) {
-            throw new ApplicationException(ErrorCode.WEATHER_UNAVAILABLE);
+            throw new ApplicationException(ErrorCode.WEATHER_UNAVAILABLE,
+                    weatherCollector.retryAfterSeconds(findProviderLocations(region)));
         }
         return response;
     }
@@ -76,45 +79,77 @@ public class TodayWeatherService {
         if (date.isBefore(now.toLocalDate())) {
             throw new ApplicationException(ErrorCode.UNSUPPORTED_FORECAST_DATE);
         }
+        var region = findSupportedRegion(regionId);
         if (date.equals(now.toLocalDate())) {
-            var result = collectToday(regionId, now);
-            var daily = result.daily();
-            if (result.hourly().values().stream().allMatch(Objects::isNull)
-                    && daily.temperatureMinC() == null && daily.temperatureMaxC() == null
-                    && daily.sunriseAt() == null && daily.sunsetAt() == null) {
-                throw new ApplicationException(ErrorCode.TIMELINE_UNAVAILABLE);
+            var result = collectToday(region, now, true);
+            if (!hasTimelineData(result)) {
+                throw new ApplicationException(ErrorCode.TIMELINE_UNAVAILABLE,
+                        weatherCollector.retryAfterSeconds(findProviderLocations(region)));
             }
             return result;
         }
-        var region = findSupportedRegion(regionId);
         if (region.grid() == null) {
             throw new ApplicationException(ErrorCode.UNSUPPORTED_REGION);
         }
         var start = date.atStartOfDay(KST).toOffsetDateTime();
-        weatherCollector.refreshTimelineForecast(region.grid(), now);
+
         var locations = findProviderLocations(region);
         var data = weatherStore.findWeatherData(locations, start, start.plusDays(1));
         var result = composer.composeTodayWeather(region, date, now, data);
+        if (result.hourly().values().stream().anyMatch(Objects::nonNull)) {
+            var cached = result;
+            weatherCollector.refreshInBackground("timeline:" + region.id() + ":" + date, () -> {
+                weatherCollector.refreshTimelineForecast(region.grid(), now, false);
+                if (needsSun(region, cached)) {
+                    weatherCollector.refreshTimelineSun(region.sunLocation(), start, now);
+                }
+            });
+            return result;
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        weatherCollector.refreshTimelineForecast(region.grid(), now, true);
+        data = weatherStore.findWeatherData(locations, start, start.plusDays(1));
+        result = composer.composeTodayWeather(region, date, now, data);
         if (result.hourly().values().stream().allMatch(Objects::isNull)) {
             var release = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.SHORT, now);
-            throw new ApplicationException(weatherStore.endsBeforeDate(region.grid(), release, start)
-                    ? ErrorCode.UNSUPPORTED_FORECAST_DATE : ErrorCode.TIMELINE_UNAVAILABLE);
+            if (weatherStore.endsBeforeDate(region.grid(), release, start)) {
+                throw new ApplicationException(ErrorCode.UNSUPPORTED_FORECAST_DATE);
+            }
+            throw new ApplicationException(ErrorCode.TIMELINE_UNAVAILABLE,
+                    weatherCollector.retryAfterSeconds(findProviderLocations(region)));
         }
-        if (region.sunLocation() != null && (result.daily().sunriseAt() == null || result.daily().sunsetAt() == null)) {
-            weatherCollector.refreshTimelineSun(region.sunLocation(), start, now);
+        if (needsSun(region, result) && deadline - System.nanoTime() >= TimeUnit.SECONDS.toNanos(2)) {
+            weatherCollector.refreshTimelineSun(region.sunLocation(), start, now, deadline);
             data = weatherStore.findWeatherData(locations, start, start.plusDays(1));
             result = composer.composeTodayWeather(region, date, now, data);
         }
         return result;
     }
 
-    private TodayWeatherData collectToday(String regionId, OffsetDateTime now) {
+    private boolean hasTimelineData(TodayWeatherData result) {
+        var daily = result.daily();
+        return result.hourly().values().stream().anyMatch(Objects::nonNull)
+                || daily.temperatureMinC() != null || daily.temperatureMaxC() != null
+                || daily.sunriseAt() != null || daily.sunsetAt() != null;
+    }
+
+    private boolean needsSun(WeatherRegion region, TodayWeatherData result) {
+        return region.sunLocation() != null
+                && (result.daily().sunriseAt() == null || result.daily().sunsetAt() == null);
+    }
+
+    private TodayWeatherData collectToday(WeatherRegion region, OffsetDateTime now, boolean timeline) {
         LocalDate date = now.toLocalDate();
-        WeatherRegion region = findSupportedRegion(regionId);
         Set<String> locations = findProviderLocations(region);
         OffsetDateTime start = date.atStartOfDay(KST).toOffsetDateTime();
         List<WeatherDatum> weatherData = new ArrayList<>(
                 weatherStore.findWeatherData(locations, start.minusHours(2), start.plusDays(1)));
+        var cached = composer.composeTodayWeather(region, date, now, weatherData);
+        if (timeline ? hasTimelineData(cached) : !WeatherComposer.hasNoWeatherData(cached)) {
+            weatherCollector.refreshInBackground("today:" + region.id() + ":" + date,
+                    () -> weatherCollector.collectToday(region, date, now, weatherData, false));
+            return cached;
+        }
         List<WeatherDatum> collectedData = weatherCollector.collectRequiredWeatherData(region, date, now, weatherData);
         weatherData.clear();
         // Read once more to include another request's completed shared collection.

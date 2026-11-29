@@ -34,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 기상청과 에어코리아의 HTTP 호출 및 공급 응답 검증 구현.
  *
- * <p>개별 호출은 2초로 제한하고 리다이렉트를 따르지 않는다.
+ * <p>단기예보는 4초, 그 밖의 호출은 2초로 제한하고 리다이렉트를 따르지 않는다.
  * 인증키가 포함된 URL이나 공급처 오류 본문을 예외 메시지에 포함하지 않는다.
  */
 @Component
@@ -89,8 +89,9 @@ public class HttpWeatherProvider implements WeatherProvider {
         int status = 0;
         String resultCode = "-";
         try {
-            var response = client.send(HttpRequest.newBuilder(requestUri).timeout(Duration.ofSeconds(2)).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
+            var httpRequest = HttpRequest.newBuilder(requestUri)
+                    .timeout(Duration.ofSeconds(request.timeoutSeconds())).GET().build();
+            var response = client.send(httpRequest, HttpResponse.BodyHandlers.ofString());
             status = response.statusCode();
             if (status != 200) {
                 long retry = parseRetryAfterSeconds(response.headers().firstValue("Retry-After").orElse(""));
@@ -116,7 +117,7 @@ public class HttpWeatherProvider implements WeatherProvider {
         } catch (HttpTimeoutException exception) {
             logUnsuccessfulCall(request, start, status, resultCode, "TIMEOUT");
             // One slow forecast must not suppress unrelated regions or observation requests.
-            throw new WeatherProviderException(Reason.UNAVAILABLE, false, 300);
+            throw new WeatherProviderException(Reason.TIMEOUT, false, 300);
         } catch (IOException exception) {
             logUnsuccessfulCall(request, start, status, resultCode, "IO_ERROR");
             throw new WeatherProviderException(Reason.UNAVAILABLE, true, 300);

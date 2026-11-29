@@ -16,6 +16,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Duration;
@@ -87,6 +88,8 @@ public class KasiSunTimesClient {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new WeatherProviderException(Reason.INTERRUPTED, false, 300);
+        } catch (HttpTimeoutException exception) {
+            throw new WeatherProviderException(Reason.TIMEOUT, false, 300);
         } catch (IOException exception) {
             throw new WeatherProviderException(Reason.UNAVAILABLE, true, 300);
         }
