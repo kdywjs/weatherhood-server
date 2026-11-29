@@ -25,7 +25,7 @@ class HttpWeatherProviderExceptionTest {
     @Test
     void missingKeyProducesAuthenticationFailure() {
         var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "", "", "", "",
-                new KasiSunTimesClient("", ""));
+                "", new KasiSunTimesClient("", ""));
 
         assertThatThrownBy(() -> provider.fetchWeatherData(REQUEST))
                 .isInstanceOfSatisfying(WeatherProviderException.class, exception -> {
@@ -71,7 +71,7 @@ class HttpWeatherProviderExceptionTest {
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
             var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "test-key", "test-key", url, url,
-                    new KasiSunTimesClient("test-key", url));
+                    "", new KasiSunTimesClient("test-key", url));
             assertThatThrownBy(() -> provider.fetchWeatherData(REQUEST))
                     .isInstanceOfSatisfying(WeatherProviderException.class, exception -> {
                         assertThat(exception.reason()).isEqualTo(Reason.TIMEOUT);
@@ -107,7 +107,7 @@ class HttpWeatherProviderExceptionTest {
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
             var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "test-key", "", url, "",
-                    new KasiSunTimesClient("", ""));
+                    "", new KasiSunTimesClient("", ""));
             var request = new WeatherProvider.Request(WeatherSource.SHORT, "58,121",
                     OffsetDateTime.parse("2026-11-15T11:00:00+09:00"));
             assertThat(request.timeoutSeconds()).isEqualTo(4);
@@ -137,7 +137,7 @@ class HttpWeatherProviderExceptionTest {
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
             var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "test-key", "", url, "",
-                    new KasiSunTimesClient("", ""));
+                    "", new KasiSunTimesClient("", ""));
             var request = new WeatherProvider.Request(WeatherSource.OBSERVATION, "60,127",
                     OffsetDateTime.parse("2026-11-17T16:00:00+09:00"));
             var result = provider.fetchWeatherData(request);
@@ -162,7 +162,7 @@ class HttpWeatherProviderExceptionTest {
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
             var provider = new HttpWeatherProvider(JsonMapper.builder().build(), "test-key", "test-key", url, url,
-                    new KasiSunTimesClient("test-key", url));
+                    "", new KasiSunTimesClient("test-key", url));
 
             assertThatThrownBy(() -> provider.fetchWeatherData(REQUEST))
                     .isInstanceOfSatisfying(WeatherProviderException.class, exception -> {

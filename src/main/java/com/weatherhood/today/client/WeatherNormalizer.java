@@ -191,7 +191,7 @@ public final class WeatherNormalizer {
             case ULTRA -> List.of("T1H", "SKY", "PTY", "RN1", "WSD", "REH", "POP").contains(category);
             case SHORT -> List.of("TMP", "SKY", "PTY", "PCP", "WSD", "REH", "POP", "TMN", "TMX")
                     .contains(category);
-            case AIR, SUN -> false;
+            case AIR, SUN, MID_LAND, MID_TEMP -> false;
         };
         if (!supported) {
             return null;

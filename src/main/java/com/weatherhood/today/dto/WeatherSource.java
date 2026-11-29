@@ -24,5 +24,18 @@ public enum WeatherSource {
     /**
      * 한국천문연구원 일출·일몰 자료.
      */
-    SUN
+    SUN,
+    /** 주간 전용 기상청 중기 육상예보. */
+    MID_LAND,
+    /** 주간 전용 기상청 중기 일 기온예보. */
+    MID_TEMP;
+
+    /**
+     * 주간 중기 공급 자료인지 판정한다.
+     *
+     * @return 중기 육상 또는 기온이면 true
+     */
+    public boolean isMidRange() {
+        return this == MID_LAND || this == MID_TEMP;
+    }
 }

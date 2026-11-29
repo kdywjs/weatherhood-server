@@ -26,6 +26,10 @@ public class WeatherRegion {
     private boolean supported;
     @Column(unique = true, length = 10)
     private String adminCode;
+    @Column(insertable = false, updatable = false, length = 8)
+    private String midLandCode;
+    @Column(insertable = false, updatable = false, length = 8)
+    private String midTemperatureCode;
     private Double latitude;
     private Double longitude;
     private Double stationDistanceKm;
@@ -107,6 +111,24 @@ public class WeatherRegion {
      */
     public boolean supported() {
         return supported;
+    }
+
+    /**
+     * 공식 중기 육상 권역 코드를 반환한다.
+     *
+     * @return 권역 코드, 매핑이 없으면 null
+     */
+    public String midLandCode() {
+        return midLandCode;
+    }
+
+    /**
+     * 공식 중기 기온 지점 코드를 반환한다.
+     *
+     * @return 지점 코드, 매핑이 없으면 null
+     */
+    public String midTemperatureCode() {
+        return midTemperatureCode;
     }
 
     /**

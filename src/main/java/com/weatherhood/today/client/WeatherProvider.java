@@ -50,6 +50,19 @@ public interface WeatherProvider {
                 default -> "kma";
             };
         }
+
+        /**
+         * 같은 공급처라도 중기 제품별 인증·장애 억제를 분리한다.
+         *
+         * @return 공급 오류를 공유할 범위
+         */
+        public String failureScope() {
+            return switch (source) {
+                case MID_LAND, MID_TEMP -> source.name();
+                case OBSERVATION, ULTRA, SHORT -> "kma-short";
+                case AIR, SUN -> provider();
+            };
+        }
     }
 
     /**

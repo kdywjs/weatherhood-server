@@ -34,6 +34,10 @@ public final class WeatherSchedule {
             case SUN -> now.toLocalDate().atStartOfDay(KST).toOffsetDateTime();
             case AIR -> now.getMinute() >= 20 ? hour : hour.minusHours(1);
             case ULTRA -> (now.getMinute() >= 47 ? hour : hour.minusHours(1)).plusMinutes(30);
+            case MID_LAND, MID_TEMP -> {
+                var evening = hour.withHour(18);
+                yield now.isBefore(evening) ? evening.minusDays(1) : evening;
+            }
             case SHORT -> {
                 OffsetDateTime candidate = now.minusMinutes(12).truncatedTo(ChronoUnit.HOURS);
                 while (candidate.getHour() % 3 != 2) {
@@ -58,7 +62,7 @@ public final class WeatherSchedule {
             case ULTRA -> releaseTime.plusHours(1).plusMinutes(17);
             case SHORT -> releaseTime.plusHours(3).plusMinutes(12);
             case AIR -> releaseTime.plusHours(1).plusMinutes(20);
-            case SUN -> releaseTime.plusDays(1);
+            case SUN, MID_LAND, MID_TEMP -> releaseTime.plusDays(1);
         };
     }
 }

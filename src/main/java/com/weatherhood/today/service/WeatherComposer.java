@@ -101,6 +101,7 @@ public class WeatherComposer {
         }
         return switch (datum.source()) {
             case SUN -> datum.target().toLocalDate().equals(now.toLocalDate());
+            case MID_LAND, MID_TEMP -> false;
             case OBSERVATION, AIR -> !datum.target().isAfter(now);
             case ULTRA, SHORT -> {
                 // 과거 슬롯은 그 시각의 유효성을 판단하고, 현재·미래 슬롯은 요청 시각을 사용한다.
