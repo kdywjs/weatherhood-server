@@ -1,6 +1,8 @@
 package com.weatherhood.weekly.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.weatherhood.today.dto.RegionResponse;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -27,12 +29,13 @@ public record WeeklyWeatherResponse(RegionResponse region, String timezone, List
     }
 
     /**
-     * 실제 예보 시각의 하늘과 강수 형태.
+     * 단기예보의 대표 시각 또는 중기예보의 반일 하늘과 강수 형태.
      *
-     * @param forecastAt 선택한 실제 예보 시각
-     * @param sky 해당 시각의 하늘 상태
-     * @param precipitationType 해당 시각의 강수 형태
+     * @param forecastAt 단기예보의 실제 대상 시각. 중기 반일 예보는 null
+     * @param sky 해당 시각 또는 반일의 하늘 상태
+     * @param precipitationType 해당 시각 또는 반일의 강수 형태
      */
-    public record Period(OffsetDateTime forecastAt, String sky, String precipitationType) {
+    public record Period(@JsonInclude(JsonInclude.Include.ALWAYS) @Schema(nullable = true) OffsetDateTime forecastAt,
+                         String sky, String precipitationType) {
     }
 }

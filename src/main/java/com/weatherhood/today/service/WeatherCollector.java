@@ -152,17 +152,28 @@ public class WeatherCollector {
     }
 
     /**
-     * 주간 목록에 필요한 최신 단기예보와 오늘 오전을 포함한 전날 마지막 발표를 수집한다.
+     * 주간 단기의 최신·전날 마지막 발표와 매핑된 중기 제품을 같은 대기 예산으로 수집한다.
      * @param cold 저장 예보가 없는 첫 조회 여부
      * @param grid 기상청 격자
+     * @param landCode 공식 중기 육상 권역. 미매핑이면 null
+     * @param temperatureCode 공식 중기 기온 지점. 미매핑이면 null
      * @param now 한국 조회 시각
      */
-    public void refreshWeeklyForecast(String grid, OffsetDateTime now, boolean cold) {
+    public void refreshWeeklyForecast(String grid, String landCode, String temperatureCode, OffsetDateTime now,
+                                      boolean cold) {
         var latest = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.SHORT, now);
         var baseline = now.toLocalDate().atStartOfDay(KST).minusHours(1).toOffsetDateTime();
-        var releases = Stream.of(latest, baseline).distinct()
-                .map(release -> new Request(WeatherSource.SHORT, grid, release)).toList();
-        collectRequests(releases, now, cold);
+        var requests = new ArrayList<>(Stream.of(latest, baseline).distinct()
+                .map(release -> new Request(WeatherSource.SHORT, grid, release)).toList());
+        if (landCode != null) {
+            var release = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.MID_LAND, now);
+            requests.add(new Request(WeatherSource.MID_LAND, landCode, release));
+        }
+        if (temperatureCode != null) {
+            var release = WeatherSchedule.resolveLatestReleaseTime(WeatherSource.MID_TEMP, now);
+            requests.add(new Request(WeatherSource.MID_TEMP, temperatureCode, release));
+        }
+        collectRequests(requests, now, cold);
     }
 
     /** 요청한 미래 날짜를 위해 현재 발표된 예보를 갱신한다.
@@ -219,8 +230,7 @@ public class WeatherCollector {
         if (mode != CollectionMode.RETRY && pendingRetries.containsKey(request)) {
             return List.of();
         }
-        Instant barrier = providerBlockedUntil.get(request.provider());
-        if (barrier != null && barrier.isAfter(now.toInstant())) {
+        if (isProviderBlocked(request, now)) {
             return List.of();
         }
         OffsetDateTime next = weatherStore.findNextAttemptTime(request.key());
@@ -244,8 +254,7 @@ public class WeatherCollector {
             if (!permit || Thread.currentThread().isInterrupted()) {
                 return List.of();
             }
-            barrier = providerBlockedUntil.get(request.provider());
-            if (barrier != null && barrier.isAfter(now.toInstant())) {
+            if (isProviderBlocked(request, now)) {
                 return List.of();
             }
             next = weatherStore.findNextAttemptTime(request.key());
@@ -258,16 +267,15 @@ public class WeatherCollector {
                         case SUN -> kasiDailyLimit;
                         default -> kmaDailyLimit;
                     })) {
-                providerBlockedUntil.put(request.provider(),
-                        now.toLocalDate().plusDays(1).atStartOfDay(KST).toInstant());
+                markProviderBlocked(request.provider(), now.toLocalDate().plusDays(1).atStartOfDay(KST).toInstant());
                 return List.of();
             }
             return fetchAndStore(request, now, currentFlight);
         } catch (WeatherProviderException exception) {
             OffsetDateTime retry = now.plusSeconds(Math.max(300, exception.retryAfterSeconds()));
             if (exception.isProviderWide()) {
-                providerBlockedUntil.put(request.provider(),
-                        exception.isAuthenticationFailure() ? Instant.MAX : retry.toInstant());
+                var until = exception.isAuthenticationFailure() ? Instant.MAX : retry.toInstant();
+                markProviderBlocked(request.failureScope(), until);
             }
             if (mode == CollectionMode.COLD && !exception.isProviderWide()
                     && exception.reason() == WeatherProviderException.Reason.TIMEOUT) {
@@ -291,6 +299,16 @@ public class WeatherCollector {
             currentFlight.complete(List.of());
             inFlightRequests.remove(request.key(), currentFlight);
         }
+    }
+
+    private void markProviderBlocked(String scope, Instant until) {
+        providerBlockedUntil.merge(scope, until, (previous, current) -> previous.isAfter(current) ? previous : current);
+    }
+
+    private boolean isProviderBlocked(Request request, OffsetDateTime now) {
+        var at = now.toInstant();
+        return providerBlockedUntil.getOrDefault(request.provider(), Instant.MIN).isAfter(at)
+                || providerBlockedUntil.getOrDefault(request.failureScope(), Instant.MIN).isAfter(at);
     }
 
     private void scheduleTimeoutRetry(Request request, OffsetDateTime failedAt) {
