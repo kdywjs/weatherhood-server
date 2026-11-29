@@ -26,6 +26,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
+/** 서비스 대역으로 오늘 날씨와 선택 날짜 타임라인의 쿼리 검증과 응답을 확인한다. */
 class TodayWeatherControllerTest {
     private static final String REGION_ID = "seoul-jongno";
     private static final String DATE_TEXT = "2026-11-15";

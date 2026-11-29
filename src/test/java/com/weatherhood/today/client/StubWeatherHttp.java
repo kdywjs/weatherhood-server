@@ -17,6 +17,10 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.mockito.ArgumentCaptor;
 
+/**
+ * 클라이언트 생성 시 HTTP 빌더를 대체하고 모의 전송의 응답·예외와 요청 캡처를 제공한다.
+ * 실제 네트워크 연결이나 루프백 서버는 사용하지 않는다.
+ */
 final class StubWeatherHttp {
     private final HttpClient client = mock(HttpClient.class);
 

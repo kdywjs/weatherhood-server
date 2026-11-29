@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+/** 저장 지역 서비스 대역으로 현재 사용자 요청의 전달과 응답 구성을 검증한다. */
 class SavedRegionControllerTest {
     private static final UUID USER_ID = UUID.fromString("276e183a-fc4b-4145-abf8-32ec15d6cbc1");
     private static final RegionInfo FIRST = new RegionInfo("r1", "삼평동");

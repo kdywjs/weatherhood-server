@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+/** 공통 응답 객체의 성공·오류 제약과 JSON 구조를 검증한다. */
 class ApiResponseTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
 

@@ -38,6 +38,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
 
+/** 공개키 응답 대역으로 Apple ID 토큰의 서명·클레임과 키 조회 실패를 검증한다. */
 class AppleIdentityVerifierTest {
     private static final Instant NOW = Instant.parse("2026-11-21T03:00:00Z");
     private static final URI KEYS_URI = URI.create("https://apple.test/auth/keys");

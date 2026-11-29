@@ -21,6 +21,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.SliceImpl;
 
+/** 저장소와 좌표 공급 대역으로 행정동 검색, 입력 검증과 조회 실패 처리를 검증한다. */
 class RegionServiceTest {
     private static final String ADMIN_CODE = "4113510900";
     private static final WeatherRegion SUPPORTED =

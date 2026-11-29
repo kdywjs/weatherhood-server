@@ -31,6 +31,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 
+/** HTTP 전송 대역으로 날씨 공급 요청, 공급 응답의 정규화와 오류 분류를 검증한다. */
 @ExtendWith(OutputCaptureExtension.class)
 class HttpWeatherProviderTest {
     private static final OffsetDateTime RELEASE = OffsetDateTime.parse("2026-11-15T12:00:00+09:00");

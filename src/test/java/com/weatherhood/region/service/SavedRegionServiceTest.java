@@ -28,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+/** 저장소 대역으로 사용자별 저장 지역의 순서, 기본 지역과 변경 제약을 검증한다. */
 class SavedRegionServiceTest {
     private static final UUID USER_ID = UUID.fromString("276e183a-fc4b-4145-abf8-32ec15d6cbc1");
     private static final WeatherRegion FIRST = region("first");

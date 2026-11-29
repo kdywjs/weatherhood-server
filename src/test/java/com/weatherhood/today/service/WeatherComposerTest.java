@@ -18,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+/** 메모리의 날씨 값으로 출처 우선순위, 유효 시간과 슬롯 조합을 검증한다. */
 class WeatherComposerTest {
     private static final OffsetDateTime CURRENT_HOUR = OffsetDateTime.parse("2026-11-29T10:00:00+09:00");
     private static final OffsetDateTime NOW = CURRENT_HOUR.plusMinutes(30);

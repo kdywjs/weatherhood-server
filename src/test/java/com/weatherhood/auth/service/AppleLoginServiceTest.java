@@ -38,6 +38,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
 
+/** 저장소와 Apple 연동 대역으로 로그인 챌린지 소비와 세션 발급 규칙을 검증한다. */
 class AppleLoginServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-21T03:00:00Z");
     private static final UUID CHALLENGE_ID = UUID.fromString("10000000-0000-0000-0000-000000000000");

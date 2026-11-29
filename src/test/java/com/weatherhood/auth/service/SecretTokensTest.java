@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
+/** 인증 토큰의 난수 인코딩과 SHA-256 다이제스트 비교를 검증한다. */
 class SecretTokensTest {
     @Test
     void generatesDistinctUnpaddedBase64UrlCredentialsFrom32Bytes() {

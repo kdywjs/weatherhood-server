@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 
+/** 서버 설정 객체에서 문서 API 주소, CORS와 UTC 시계 설정을 확인한다. */
 class ServerConfigurationTest {
     @Test
     void declaresPublicHttpsDevApiForDocumentation() {

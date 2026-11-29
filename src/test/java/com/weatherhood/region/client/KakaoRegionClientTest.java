@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.json.JsonMapper;
 
+/** HTTP 대역으로 카카오 좌표 조회의 요청 인코딩과 행정동·오류 변환을 검증한다. */
 class KakaoRegionClientTest {
     private static final String BASE_URL = "https://kakao.example";
     private final HttpClient http = mock(HttpClient.class);

@@ -32,6 +32,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+/** 저장소와 수집기 대역으로 주간 단기·중기 조합, 캐시 갱신과 실패 응답을 검증한다. */
 class WeeklyWeatherServiceTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-11-29T10:30:00+09:00");
     private static final OffsetDateTime START = OffsetDateTime.parse("2026-11-29T00:00:00+09:00");

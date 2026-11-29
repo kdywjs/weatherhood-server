@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 
+/** 고정 시계와 저장소 대역으로 만료된 챌린지와 세션의 정리 기준을 검증한다. */
 class ExpiredCredentialCleanerTest {
     @Test
     void cleansExpiredChallengesAndSessionsUsingClockCutoff() {

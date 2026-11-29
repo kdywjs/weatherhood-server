@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
+/** 주간 날씨 서비스 대역으로 쿼리 검증과 공통 API 응답을 확인한다. */
 class WeeklyWeatherControllerTest {
     private final WeeklyWeatherService service = mock(WeeklyWeatherService.class);
     private final WeeklyWeatherController controller = new WeeklyWeatherController(service);

@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+/** 공급 자료 유형별 호출 한도 소유자, 실패 범위와 시간 제한을 검증한다. */
 class WeatherProviderRequestTest {
     @ParameterizedTest
     @CsvSource({"AIR,air,air,2", "SUN,kasi,kasi,2", "OBSERVATION,kma,kma-short,2", "ULTRA,kma,kma-short,2",

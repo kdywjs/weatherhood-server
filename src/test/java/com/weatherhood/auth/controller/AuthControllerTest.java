@@ -21,6 +21,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+/** 로그인 서비스 대역으로 인증 API의 응답 본문과 캐시 제어를 검증한다. */
 class AuthControllerTest {
     private static final UUID CHALLENGE_ID = UUID.fromString("10000000-0000-0000-0000-000000000000");
     private static final UUID USER_ID = UUID.fromString("20000000-0000-0000-0000-000000000000");

@@ -32,6 +32,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.util.ReflectionTestUtils;
 
+/** 저장소와 시계를 제어해 세션 토큰 확인, 만료 및 폐기 정책을 검증한다. */
 class SessionServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-21T03:00:00Z");
     private static final UUID USER_ID = UUID.fromString("20000000-0000-0000-0000-000000000000");

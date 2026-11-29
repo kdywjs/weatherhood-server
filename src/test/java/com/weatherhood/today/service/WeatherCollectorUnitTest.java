@@ -45,6 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+/** 공급처와 저장소 대역으로 수집의 호출 제한, 동시 작업 공유와 재시도 상태를 검증한다. */
 class WeatherCollectorUnitTest {
     private static final OffsetDateTime MIDNIGHT = OffsetDateTime.parse("2026-11-29T00:00:00+09:00");
     private static final OffsetDateTime NOW = MIDNIGHT.plusMinutes(30);

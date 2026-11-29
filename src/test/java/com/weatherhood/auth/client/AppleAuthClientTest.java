@@ -33,6 +33,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
+/** HTTP 대역으로 Apple 토큰 교환·갱신·폐기 요청과 공급 오류 변환을 검증한다. */
 class AppleAuthClientTest {
     private static final String BASE_URL = "https://apple.test";
     private static final String REFRESH_TOKEN = "refresh+/&한글";

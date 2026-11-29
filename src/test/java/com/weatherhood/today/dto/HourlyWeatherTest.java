@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+/** 시간별 날씨 객체의 데이터 유무, 수치 0과 대기질 결측 판정을 검증한다. */
 class HourlyWeatherTest {
     private static final OffsetDateTime END = OffsetDateTime.parse("2026-11-15T13:00:00+09:00");
     private static final OffsetDateTime START = END.minusHours(1);

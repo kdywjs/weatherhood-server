@@ -8,6 +8,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+/** 인증 정보 객체의 문자열 표현에서 자격 증명이 가려지는지 검증한다. */
 class AuthTokenRedactionTest {
     private static final String IDENTITY_TOKEN = "secret-identity";
     private static final String AUTHORIZATION_CODE = "secret-code";

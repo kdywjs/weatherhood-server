@@ -36,6 +36,7 @@ import org.springframework.security.web.FilterChainProxy;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
+/** 모의 서블릿 요청으로 공개 경로와 세션 인증의 보안 필터 구성을 검증한다. */
 class SecurityConfigurationTest {
     private final SecurityConfiguration configuration = new SecurityConfiguration();
     private final GenericApplicationContext context = new GenericApplicationContext();

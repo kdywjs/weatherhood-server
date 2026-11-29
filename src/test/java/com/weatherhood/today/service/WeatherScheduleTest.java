@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+/** 한국 시각의 발표 경계별 최신 발표와 다음 확인 시각 계산을 검증한다. */
 class WeatherScheduleTest {
     @ParameterizedTest
     @CsvSource({

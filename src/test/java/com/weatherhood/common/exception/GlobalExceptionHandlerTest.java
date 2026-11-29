@@ -16,6 +16,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 
+/** 핸들러를 직접 호출해 예외의 공개 오류 코드, 응답 상태와 헤더 매핑을 검증한다. */
 @ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();

@@ -24,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+/** HTTP 대역으로 출몰시각 요청과 XML 응답의 시각·좌표·결측 처리를 검증한다. */
 class KasiSunTimesParsingTest {
     private static final OffsetDateTime DAY = OffsetDateTime.parse("2026-11-15T00:00:00+09:00");
     private static final Request REQUEST = new Request(WeatherSource.SUN, "37.57,126.98", DAY);

@@ -14,6 +14,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+/** 지역 서비스 대역으로 검색·지역 조회·좌표 변환 API의 응답을 검증한다. */
 class RegionControllerTest {
     private final RegionService service = mock(RegionService.class);
     private final RegionController controller = new RegionController(service);

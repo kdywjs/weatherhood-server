@@ -23,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+/** 테스트 키를 사용해 Apple 클라이언트 비밀키 서명과 설정 오류 처리를 검증한다. */
 class AppleClientSecretTest {
     private static final Instant NOW = Instant.parse("2026-11-21T03:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);

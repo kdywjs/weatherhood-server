@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+/** 모의 HTTP 요청과 JDBC 대역으로 날씨 응답 집계와 집계 실패 격리를 검증한다. */
 class WeatherApiMetricsFilterTest {
     private static final String TODAY = "/api/v1/weather/today";
     private final JdbcClient jdbc = mock(JdbcClient.class);

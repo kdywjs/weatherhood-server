@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+/** 지역 엔티티의 격자·대표 좌표와 공급 위치 매핑의 결측 처리를 검증한다. */
 class WeatherRegionTest {
     @Test
     void mapsGridCoordinatesWithoutAssumingOptionalProviderMappings() {

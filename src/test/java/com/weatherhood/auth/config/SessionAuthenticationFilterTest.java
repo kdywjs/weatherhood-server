@@ -27,6 +27,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
+/** 모의 서블릿 요청과 세션 서비스로 인증 헤더 검증과 주체 설정을 확인한다. */
 class SessionAuthenticationFilterTest {
     private final SessionService sessions = mock(SessionService.class);
     private final HandlerExceptionResolver errors = mock(HandlerExceptionResolver.class);

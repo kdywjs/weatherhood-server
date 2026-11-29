@@ -31,6 +31,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
+/** JPA 대역으로 날씨 저장·조회에 전달하는 조건과 저장값 역직렬화를 검증한다. */
 class WeatherStoreTest {
     private static final String GRID = "60,127";
     private static final OffsetDateTime START = OffsetDateTime.parse("2026-11-29T00:00:00+09:00");

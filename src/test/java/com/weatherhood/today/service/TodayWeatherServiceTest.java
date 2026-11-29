@@ -38,6 +38,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+/** 저장소와 수집기 대역으로 오늘·선택 날짜 캐시 응답, 갱신과 오류를 검증한다. */
 class TodayWeatherServiceTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-11-29T00:30:00+09:00");
     private static final LocalDate TODAY = NOW.toLocalDate();
