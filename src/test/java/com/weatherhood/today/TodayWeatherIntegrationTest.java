@@ -151,11 +151,10 @@ class TodayWeatherIntegrationTest {
         assertThat(jdbc.sql("""
                 select count(*) from weather_api_response_event where endpoint=? and status=503
                 """).param(path).query(Long.class).single()).isEqualTo(before + 2);
-        var attempts = jdbc.sql("""
+        await().untilAsserted(() -> assertThat(jdbc.sql("""
                 select outcome from weather_collection_attempt
                 where location='19,32' and failure_reason='NO_DATA' and finished_at >= started_at
-                """).query(String.class).list();
-        assertThat(attempts).containsExactly("FAILURE", "FAILURE");
+                """).query(String.class).list()).containsExactly("FAILURE", "FAILURE"));
         store.saveWeatherData(List.of(new WeatherDatum(WeatherSource.SHORT, "19,32", WeatherField.SKY,
                 now.withHour(15), now, "clear")), now);
         var totals = jdbc.sql("""
@@ -307,14 +306,14 @@ class TodayWeatherIntegrationTest {
             assertThat(calls.get()).isEqualTo(2);
         }
 
-        assertThat(jdbc.sql("""
+        await().untilAsserted(() -> assertThat(jdbc.sql("""
                 select original.failure_reason
                 from weather_collection_attempt retry
                 join weather_collection_attempt original on original.id=retry.retry_of_attempt_id
                 where retry.location='19,36' and retry.source='SHORT' and retry.outcome='SUCCESS'
                     and original.provider=retry.provider and original.source=retry.source
                     and original.location=retry.location and original.issued=retry.issued
-                """).query(String.class).list()).containsExactly("TIMEOUT");
+                """).query(String.class).list()).containsExactly("TIMEOUT"));
     }
 
     @Test

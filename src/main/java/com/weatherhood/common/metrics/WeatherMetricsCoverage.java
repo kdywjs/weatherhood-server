@@ -1,5 +1,6 @@
 package com.weatherhood.common.metrics;
 
+import jakarta.annotation.PreDestroy;
 import java.time.OffsetDateTime;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
@@ -64,6 +65,11 @@ public class WeatherMetricsCoverage {
         } catch (DataAccessException exception) {
             LOG.warn("Weather metrics coverage write unavailable");
         }
+    }
+
+    @PreDestroy
+    void flushCoverage() {
+        recordCoverage();
     }
 
     private void recordStartupGap() {

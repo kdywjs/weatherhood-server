@@ -1,3 +1,5 @@
+alter table weather_collection_attempt add column outcome_policy smallint;
+
 create table weather_metrics_legacy_collection (
     provider text not null,
     source text not null,
@@ -53,13 +55,16 @@ returns bigint language sql stable as $$
         select date_trunc('minute', window_start, 'UTC')
                    + case when window_start = date_trunc('minute', window_start, 'UTC')
                           then interval '0 minutes' else interval '1 minute' end as first_minute,
-               date_trunc('minute', window_end, 'UTC') as last_minute
+               date_trunc('minute', window_end, 'UTC') as last_minute,
+               greatest(window_start, window_end - interval '45 seconds') as freshness_cutoff
     )
     select greatest(0, extract(epoch from (last_minute - first_minute))::bigint / 60
-                       - count(*) filter (where m.minute_at < b.last_minute))
-           + case when count(*) filter (where m.seen_at >= window_end - interval '45 seconds') = 0 then 1 else 0 end
+                       - count(*) filter (where m.minute_at >= b.first_minute and m.minute_at < b.last_minute))
+           + case when count(*) filter (where m.seen_at >= b.freshness_cutoff) = 0 then 1 else 0 end
     from bounds b
-    left join weather_metrics_minute m on m.minute_at between least(b.first_minute, b.last_minute) and b.last_minute
+    left join weather_metrics_minute m
+        on m.minute_at between least(b.first_minute, date_trunc('minute', b.freshness_cutoff, 'UTC'))
+                           and b.last_minute
         and m.seen_at < window_end
     group by b.first_minute, b.last_minute
 $$;

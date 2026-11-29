@@ -87,6 +87,27 @@ class WeatherOperationalReportIntegrationTest {
     }
 
     @Test
+    void legacyRetrySuccessDoesNotEnterTheCurrentSuccessRate() throws IOException {
+        setEpoch("48 hours");
+        populateHeartbeat();
+        long parent = addAttempt("2 hours", "FAILURE", "TIMEOUT", null);
+        long legacy = addAttempt("1 hour", "SUCCESS", null, parent);
+        jdbc.sql("update weather_collection_attempt set outcome_policy = null where id = ?").param(legacy).update();
+
+        var result = findRow(readReport("weather-supply"), "24h", "source", "SHORT");
+        assertThat(result).containsEntry("retry_completed", 1L).containsEntry("legacy_retry_completed", 1L)
+                .containsEntry("legacy_retry_successes", 1L).containsEntry("retry_rate_denominator", 0L)
+                .containsEntry("retry_successes", 0L).containsEntry("retry_success_pct", null);
+
+        long currentParent = addAttempt("45 minutes", "FAILURE", "TIMEOUT", null);
+        addAttempt("30 minutes", "PARTIAL", null, currentParent);
+        result = findRow(readReport("weather-supply"), "24h", "source", "SHORT");
+        assertThat(result).containsEntry("retry_completed", 2L).containsEntry("legacy_retry_completed", 1L)
+                .containsEntry("retry_rate_denominator", 1L).containsEntry("retry_successes", 0L)
+                .containsEntry("retry_success_pct", new BigDecimal("0.00"));
+    }
+
+    @Test
     void countsOnlyRecordedFinalHttpResponsesPerPathAcrossRollingBoundaries() throws IOException {
         setEpoch("48 hours");
         populateHeartbeat();
@@ -200,11 +221,11 @@ class WeatherOperationalReportIntegrationTest {
         return jdbc.sql("""
                 insert into weather_collection_attempt
                     (provider, source, location, issued, started_at, finished_at, outcome, failure_reason,
-                     retry_of_attempt_id)
+                     retry_of_attempt_id, outcome_policy)
                 select 'kma', 'SHORT', 'metrics-report', now(),
                        now() - cast(? as interval),
                        case when cast(? as text) is not null then now() - interval '1 second' end,
-                       ?, ?, ?
+                       ?, ?, ?, 11
                 returning id
                 """).param(age).param(outcome).param(outcome).param(reason).param(retryOf).query(Long.class).single();
     }

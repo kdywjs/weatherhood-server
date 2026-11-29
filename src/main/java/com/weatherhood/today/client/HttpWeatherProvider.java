@@ -209,13 +209,9 @@ public class HttpWeatherProvider implements WeatherProvider {
             return KmaMidRangeNormalizer.normalizeForecast(request, body, items);
         }
         boolean allItemsReturned = body.path("totalCount").asInt() == items.size();
-        if (!airQualityRequest) {
-            var normalized = WeatherNormalizer.normalizeKmaResponse(
-                    request.source(), request.location(), items, request.release());
-            return new Result(normalized.values(), normalized.complete() && allItemsReturned);
-        }
-        var values = WeatherNormalizer.normalizeAirQualityItems(request.location(), items);
-        boolean expected = values.stream().anyMatch(datum -> !datum.target().isBefore(request.release()));
-        return new Result(values, expected && allItemsReturned);
+        var normalized = airQualityRequest
+                ? WeatherNormalizer.normalizeAirQualityResponse(request.location(), items, request.release())
+                : WeatherNormalizer.normalizeKmaResponse(request.source(), request.location(), items, request.release());
+        return new Result(normalized.values(), normalized.complete() && allItemsReturned);
     }
 }

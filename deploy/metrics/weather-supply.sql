@@ -25,7 +25,8 @@ with snapshot as (
 ), attempts as (
     select w.period, a.provider, a.source,
            case when a.finished_at < w.window_end then a.outcome end as outcome,
-           a.failure_reason, a.retry_of_attempt_id is not null and a.started_at >= w.retry_since as automatic_retry
+           a.failure_reason, a.retry_of_attempt_id is not null and a.started_at >= w.retry_since as automatic_retry,
+           a.outcome_policy is not distinct from 11 as current_policy
     from windows w
     join weather_collection_attempt a on a.started_at >= w.window_start and a.started_at < w.window_end
 ), totals as (
@@ -37,7 +38,10 @@ with snapshot as (
            count(*) filter (where outcome = 'FAILURE' and failure_reason = 'TIMEOUT') as timeouts,
            count(*) filter (where automatic_retry) as retry_calls,
            count(outcome) filter (where automatic_retry) as retry_completed,
-           count(*) filter (where automatic_retry and outcome = 'SUCCESS') as retry_successes
+           count(outcome) filter (where automatic_retry and current_policy) as retry_rate_denominator,
+           count(*) filter (where automatic_retry and current_policy and outcome = 'SUCCESS') as retry_successes,
+           count(*) filter (where automatic_retry and not current_policy and outcome = 'SUCCESS')
+               as legacy_retry_successes
     from attempts
     group by grouping sets ((period, provider, source), (period, provider))
 ), report as (
@@ -46,7 +50,10 @@ with snapshot as (
            coalesce(t.calls, 0) as calls, coalesce(t.completed, 0) as completed,
            coalesce(t.partial, 0) as partial, coalesce(t.failures, 0) as failures,
            coalesce(t.timeouts, 0) as timeouts, coalesce(t.retry_calls, 0) as retry_calls,
-           coalesce(t.retry_completed, 0) as retry_completed, coalesce(t.retry_successes, 0) as retry_successes
+           coalesce(t.retry_completed, 0) as retry_completed,
+           coalesce(t.retry_rate_denominator, 0) as retry_rate_denominator,
+           coalesce(t.retry_successes, 0) as retry_successes,
+           coalesce(t.legacy_retry_successes, 0) as legacy_retry_successes
     from windows w cross join dimensions d
     left join earliest e on e.provider = d.provider and e.source = d.source
     left join totals t on t.period = w.period and t.provider = d.provider and t.source = d.source
@@ -64,7 +71,8 @@ select period, window_start, window_end, provider, source,
        case when retry_since >= window_end then 'UNAVAILABLE'
             when missing_intervals > 0 or recorded_loss then 'GAPPED'
             when observation_since > window_start then 'PARTIAL' else 'FULL' end as retry_coverage,
-       retry_calls, retry_completed, retry_successes,
-       round(100.0 * retry_successes / nullif(retry_completed, 0), 2) as retry_success_pct
+       retry_calls, retry_completed, retry_rate_denominator, retry_successes,
+       round(100.0 * retry_successes / nullif(retry_rate_denominator, 0), 2) as retry_success_pct,
+       retry_completed - retry_rate_denominator as legacy_retry_completed, legacy_retry_successes
 from report
 order by window_start desc, provider, source;

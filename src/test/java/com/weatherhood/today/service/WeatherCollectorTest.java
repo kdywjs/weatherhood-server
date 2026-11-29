@@ -9,7 +9,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.weatherhood.common.metrics.WeatherMetricsCoverage;
 import com.weatherhood.today.client.WeatherProvider.Request;
 import com.weatherhood.today.client.WeatherProvider.Result;
 import com.weatherhood.today.client.WeatherProvider;
@@ -51,7 +50,7 @@ class WeatherCollectorTest {
             return new Result(List.of(), false);
         };
         WeatherCollector collector = new WeatherCollector(store, provider,
-                mock(WeatherMetricsCoverage.class), 1000, 500, 10000);
+                mock(WeatherCollectionMetrics.class), 1000, 500, 10000);
         try {
             var stored = collector.collectRequiredWeatherData(region, first.toLocalDate(), first, List.of());
             assertThat(historicalCalls.get()).isEqualTo(1);
