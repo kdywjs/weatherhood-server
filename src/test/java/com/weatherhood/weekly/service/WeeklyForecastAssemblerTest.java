@@ -57,6 +57,48 @@ class WeeklyForecastAssemblerTest {
                 new Day(TODAY.plusDays(6), null, null, null, new Period(null, "cloudy", null)));
     }
 
+    @Test
+    void keepsShortMaximumAndAfternoonWhileFillingOnlyMissingMinimumAndMorning() {
+        var date = TODAY.plusDays(3);
+        var afternoon = date.atTime(15, 0).atOffset(KST);
+        var shortForecast = List.of(
+                shortValue(WeatherField.MAX, afternoon, 16.0),
+                shortValue(WeatherField.PRECIPITATION_TYPE, afternoon, "shower"));
+        var midForecast = new MidRangeDay(date, 3.0, 12.0, new MidRangePeriod("WB03", "WB00"),
+                new MidRangePeriod("WB04", "WB09"));
+
+        var days = WeeklyForecastAssembler.composeWeeklyDays(TODAY, shortForecast, List.of(midForecast));
+
+        assertThat(days).containsExactly(new Day(date, 3.0, 16.0, new Period(null, "partly_cloudy", "none"),
+                new Period(afternoon, null, "shower")));
+    }
+
+    @Test
+    void groupsStoredLandAndTemperatureRecordsByDateAndUsesExactHalfDayAnchors() {
+        var date = TODAY.plusDays(4);
+        var midnight = date.atStartOfDay().atOffset(KST);
+        var noon = midnight.plusHours(12);
+        var issue = TODAY.atTime(6, 0).atOffset(KST);
+        var stored = List.of(
+                new WeatherDatum(WeatherSource.MID_TEMP, "11B20605", WeatherField.MIN, midnight, issue, 3.0),
+                new WeatherDatum(WeatherSource.MID_TEMP, "11B20605", WeatherField.MAX, midnight, issue, 15.0),
+                new WeatherDatum(WeatherSource.MID_LAND, "11B00000", WeatherField.SKY, midnight, issue, "WB03"),
+                new WeatherDatum(WeatherSource.MID_LAND, "11B00000", WeatherField.SKY, noon, issue, "WB04"),
+                new WeatherDatum(WeatherSource.MID_LAND, "11B00000", WeatherField.PRECIPITATION_TYPE, noon, issue,
+                        "WB09"),
+                new WeatherDatum(WeatherSource.MID_LAND, "11B00000", WeatherField.SKY, midnight.plusHours(6),
+                        issue.plusHours(12), "WB01"),
+                new WeatherDatum(WeatherSource.MID_TEMP, "11B20605", WeatherField.MIN, midnight.plusDays(1),
+                        issue, 7.0));
+
+        var grouped = WeeklyForecastAssembler.composeMidRangeDays(stored);
+        var days = WeeklyForecastAssembler.composeWeeklyDays(TODAY, List.of(), grouped);
+
+        assertThat(days).containsExactly(
+                new Day(date, 3.0, 15.0, new Period(null, "partly_cloudy", null), new Period(null, "cloudy", "rain")),
+                new Day(date.plusDays(1), 7.0, null, null, null));
+    }
+
     @ParameterizedTest
     @CsvSource({
             "WB01, WB00, clear, none",

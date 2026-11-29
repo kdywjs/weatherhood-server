@@ -12,10 +12,12 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@Tag("integration")
 class KasiSunTimesClientTest {
     private static final WeatherProvider.Request REQUEST = new WeatherProvider.Request(WeatherSource.SUN,
             "37.5841367,126.9706519", OffsetDateTime.parse("2026-11-15T00:00:00+09:00"));

@@ -20,8 +20,10 @@ import java.util.Base64;
 import java.util.Date;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration")
 class AppleSecurityTest {
     private static final Instant NOW = Instant.parse("2026-11-21T03:00:00Z");
     private static IdentityProviderStub provider;
