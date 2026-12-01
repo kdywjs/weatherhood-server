@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class NationalGridBatchTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-01T23:12:00+09:00");
@@ -60,5 +61,20 @@ class NationalGridBatchTest {
         verify(store).finishChart(claim, Map.of(), NOW, "AUTHENTICATION", NOW.plusDays(1));
         when(store.findMappedCells()).thenThrow(new IllegalStateException());
         batch.pollCharts();
+    }
+
+    @Test
+    void collectsWeeklyOnlyWhenTodayHasNoClaim() {
+        var chart = new GridChart(NOW.minusMinutes(12), NOW.plusDays(1), GridChart.Element.POP);
+        var claim = new GridChartStore.Claim(chart, UUID.randomUUID(), NOW);
+        when(store.claimNextChart(NOW, 270, 500)).thenReturn(Optional.empty());
+        when(store.claimNextWeeklyChart(NOW, 1000, 500, 270)).thenReturn(Optional.of(claim));
+        when(store.findMappedCells()).thenReturn(List.of());
+        when(client.fetchChart(chart, List.of())).thenReturn(Map.of());
+        var batch = new NationalGridBatch(store, client, collector, clock, 1000, 270, 500);
+        ReflectionTestUtils.setField(batch, "weeklyEnabled", true);
+        batch.pollCharts();
+        verify(store).claimNextWeeklyChart(NOW, 1000, 500, 270);
+        verify(store).finishChart(claim, Map.of(), NOW, "NO_DATA", NOW.plusSeconds(5));
     }
 }

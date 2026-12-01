@@ -52,6 +52,21 @@ class GridChartClientTest {
     }
 
     @Test
+    void normalizesProbabilityAndDailyTemperaturesWithTheirOwnRanges() {
+        String[] values = new String[149 * 253];
+        Arrays.fill(values, "-999.0");
+        values[18536] = "100.0";
+        var cells = List.of(SEOLLEUNG);
+        assertThat(GridChartClient.parseCells(chart(GridChart.Element.POP), cells, String.join(",", values)))
+                .containsExactlyEntriesOf(Map.of("61,125", 100.0));
+        assertThat(GridChartClient.parseCells(chart(GridChart.Element.TMX), cells, String.join(",", values)))
+                .isEmpty();
+        values[18536] = "-12.0";
+        assertThat(GridChartClient.parseCells(chart(GridChart.Element.TMN), cells, String.join(",", values)))
+                .containsExactlyEntriesOf(Map.of("61,125", -12.0));
+    }
+
+    @Test
     void suppressesDeniedThrottledAndInterruptedCallsWithoutLeakingTheUrl() throws Exception {
         var missing = http.constructClient(() -> new GridChartClient("https://stub/grid", ""));
         var chart = chart(GridChart.Element.TMP);
