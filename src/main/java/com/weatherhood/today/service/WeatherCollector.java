@@ -12,6 +12,7 @@ import com.weatherhood.today.exception.WeatherCollectionException;
 import com.weatherhood.today.exception.WeatherProviderException;
 import com.weatherhood.today.repository.WeatherStore;
 import com.weatherhood.today.service.WeatherCollectionMetrics.Attempt;
+import com.weatherhood.weekly.batch.MidRangeStore;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -38,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -52,7 +54,7 @@ public class WeatherCollector {
     private static final int RETRY_DELAY_SECONDS = 7;
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private enum CollectionMode {
-        COLD, REFRESH, RETRY
+        COLD, REFRESH, RETRY, BATCH
     }
 
     private final ConcurrentMap<Request, Long> pendingRetries = new ConcurrentHashMap<>();
@@ -103,6 +105,14 @@ public class WeatherCollector {
     private final Map<String, Semaphore> providerPermits = Map.of("kma", new Semaphore(4, true), "air",
             new Semaphore(4, true), "kasi", new Semaphore(4, true));
     private final ConcurrentMap<String, Instant> providerBlockedUntil = new ConcurrentHashMap<>();
+    private MidRangeStore midRangeStore;
+    @Value("${weather.mid.batch-limit:500}")
+    private int midBatchLimit = 500;
+
+    @Autowired
+    void setMidRangeStore(MidRangeStore midRangeStore) {
+        this.midRangeStore = midRangeStore;
+    }
 
     /**
      * 의존 객체와 외부 설정을 받아 WeatherCollector를 구성한다.
@@ -196,6 +206,15 @@ public class WeatherCollector {
         collectRequests(requests, now, cold);
     }
 
+    /** Collects one background mid-range product with the same provider permit as interactive requests.
+     * @param request product, location, and publication
+     * @param now Korean time at the start of the collection
+     */
+    public void collectMidRangeBatch(Request request, OffsetDateTime now) {
+        fetchRequiredWeatherData(request, now, System.nanoTime() + TimeUnit.SECONDS.toNanos(5),
+                CollectionMode.BATCH, null);
+    }
+
     /** 요청한 미래 날짜를 위해 현재 발표된 예보를 갱신한다.
      * @param cold 저장 예보가 없는 첫 조회 여부
      * @param grid 기상 격자
@@ -266,6 +285,7 @@ public class WeatherCollector {
         long startedAt = System.nanoTime();
         boolean permit = false;
         Attempt attempt = null;
+        MidRangeStore.Claim midClaim = null;
         try {
             long wait = deadline - System.nanoTime() - TimeUnit.SECONDS.toNanos(request.timeoutSeconds());
             if (wait < 0) {
@@ -282,7 +302,15 @@ public class WeatherCollector {
             if (next != null && next.isAfter(now)) {
                 return List.of();
             }
-            if (!weatherStore.tryReserveProviderCall(request.provider(), now.toLocalDate(),
+            if (request.source().isMidRange()) {
+                var reservedAt = now.plusNanos(System.nanoTime() - startedAt);
+                var claim = midRangeStore.claim(request, reservedAt, mode == CollectionMode.BATCH, kmaDailyLimit,
+                        midBatchLimit);
+                if (claim.isEmpty()) {
+                    return List.of();
+                }
+                midClaim = claim.get();
+            } else if (!weatherStore.tryReserveProviderCall(request.provider(), now.toLocalDate(),
                     switch (request.source()) {
                         case AIR -> airDailyLimit;
                         case SUN -> kasiDailyLimit;
@@ -291,15 +319,27 @@ public class WeatherCollector {
                 markProviderBlocked(request.provider(), now.toLocalDate().plusDays(1).atStartOfDay(KST).toInstant());
                 return List.of();
             }
-            attempt = metrics.start(request, mode == CollectionMode.RETRY, retryOfAttempt);
-            return fetchAndStore(request, now, currentFlight, attempt);
+            attempt = mode == CollectionMode.BATCH ? null
+                    : metrics.start(request, mode == CollectionMode.RETRY, retryOfAttempt);
+            return fetchAndStore(request, now, currentFlight, attempt, midClaim, startedAt);
         } catch (WeatherProviderException exception) {
-            OffsetDateTime retry = now.plusSeconds(Math.max(300, exception.retryAfterSeconds()));
+            long maxRetry = OffsetDateTime.parse("9999-12-31T00:00:00+09:00").toEpochSecond() - now.toEpochSecond();
+            long retrySeconds = Math.min(maxRetry, Math.max(300, exception.retryAfterSeconds()));
+            OffsetDateTime retry = now.plusSeconds(retrySeconds);
             if (exception.isProviderWide()) {
                 var until = exception.isAuthenticationFailure() ? Instant.MAX : retry.toInstant();
                 markProviderBlocked(request.failureScope(), until);
             }
-            if (mode == CollectionMode.COLD && !exception.isProviderWide()
+            if (midClaim != null) {
+                var failedAt = now.plusNanos(System.nanoTime() - startedAt).truncatedTo(ChronoUnit.MICROS);
+                boolean quickRetry = mode == CollectionMode.COLD && !exception.isProviderWide()
+                        && exception.reason() == WeatherProviderException.Reason.TIMEOUT;
+                midRangeStore.finish(midClaim, null, failedAt, exception.reason().name(),
+                        quickRetry ? RETRY_DELAY_SECONDS : retrySeconds, exception.isProviderWide());
+                if (quickRetry) {
+                    scheduleTimeoutRetry(request, failedAt, attempt);
+                }
+            } else if (mode == CollectionMode.COLD && !exception.isProviderWide()
                     && exception.reason() == WeatherProviderException.Reason.TIMEOUT) {
                 var failedAt = now.plusNanos(System.nanoTime() - startedAt);
                 scheduleTimeoutRetry(request, failedAt, attempt);
@@ -407,27 +447,41 @@ public class WeatherCollector {
     }
 
     private List<WeatherDatum> fetchAndStore(Request request, OffsetDateTime now,
-                                             CompletableFuture<List<WeatherDatum>> currentFlight, Attempt attempt) {
+                                             CompletableFuture<List<WeatherDatum>> currentFlight, Attempt attempt,
+                                             MidRangeStore.Claim midClaim, long startedAt) {
         Result result;
         try {
             result = provider.fetchWeatherData(request);
         } catch (WeatherProviderException exception) {
-            metrics.finish(attempt, "FAILURE", exception.reason().name());
+            finishMetrics(attempt, "FAILURE", exception.reason().name());
             throw exception;
         } catch (RuntimeException exception) {
-            metrics.finish(attempt, "FAILURE", "INTERNAL_ERROR");
+            finishMetrics(attempt, "FAILURE", "INTERNAL_ERROR");
             throw exception;
         }
         if (result.values().isEmpty()) {
-            metrics.finish(attempt, "FAILURE", "NO_DATA");
+            finishMetrics(attempt, "FAILURE", "NO_DATA");
         } else {
-            metrics.finish(attempt, result.complete() ? "SUCCESS" : "PARTIAL", null);
+            finishMetrics(attempt, result.complete() ? "SUCCESS" : "PARTIAL", null);
         }
-        OffsetDateTime collected = OffsetDateTime.now(KST);
-        weatherStore.saveWeatherData(result.values(), collected);
-        OffsetDateTime retry = calculateNextAttemptTime(request, now, result);
-        weatherStore.recordCollectionAttempt(request.key(), now, retry, result.complete());
+        OffsetDateTime collected = midClaim == null ? OffsetDateTime.now(KST)
+                : now.plusNanos(System.nanoTime() - startedAt);
+        if (midClaim != null) {
+            if (!midRangeStore.finish(midClaim, result, collected, "", 300, false)) {
+                return List.of();
+            }
+        } else {
+            weatherStore.saveWeatherData(result.values(), collected);
+            OffsetDateTime retry = calculateNextAttemptTime(request, now, result);
+            weatherStore.recordCollectionAttempt(request.key(), now, retry, result.complete());
+        }
         currentFlight.complete(result.values());
         return result.values();
+    }
+
+    private void finishMetrics(Attempt attempt, String outcome, String reason) {
+        if (attempt != null) {
+            metrics.finish(attempt, outcome, reason);
+        }
     }
 }

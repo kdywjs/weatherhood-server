@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,11 +20,14 @@ class GridChartStore {
     private final JdbcClient jdbc;
     private final WeatherStore weather;
     private final JsonMapper mapper;
+    private final int kmaDailyLimit;
 
-    GridChartStore(JdbcClient jdbc, WeatherStore weather, JsonMapper mapper) {
+    GridChartStore(JdbcClient jdbc, WeatherStore weather, JsonMapper mapper,
+                   @Value("${weather.kma-daily-limit:1000}") int kmaDailyLimit) {
         this.jdbc = jdbc;
         this.weather = weather;
         this.mapper = mapper;
+        this.kmaDailyLimit = kmaDailyLimit;
     }
 
     record Claim(GridChart chart, UUID owner, OffsetDateTime reservedAt) {
@@ -32,6 +36,7 @@ class GridChartStore {
     /** 현재 한국 날짜와 가용한 다음 날 1차 작업 중 미완료 차트 한 장만 선점한다. */
     @Transactional
     public Optional<Claim> claimNextChart(OffsetDateTime now, int batchLimit, int sharedCeiling) {
+        weather.lockKmaQuota(now.toLocalDate());
         var slot = jdbc.sql("""
                 select owner is not null from short_grid_worker
                 where id=1 and available_at <= :now and (call_date is distinct from :date or calls < :cap)
@@ -65,7 +70,8 @@ class GridChartStore {
                 .query((rs, row) -> new GridChart(rs.getObject(1, OffsetDateTime.class).atZoneSameInstant(KST)
                         .toOffsetDateTime(), rs.getObject(2, OffsetDateTime.class).atZoneSameInstant(KST)
                         .toOffsetDateTime(), GridChart.Element.valueOf(rs.getString(3)))).optional();
-        if (chart.isEmpty() || !weather.tryReserveProviderCall("kma", now.toLocalDate(), sharedCeiling)) {
+        if (chart.isEmpty() || !weather.tryReserveKmaBatchCall(now.toLocalDate(), kmaDailyLimit, sharedCeiling,
+                270, true)) {
             return Optional.empty();
         }
         UUID owner = UUID.randomUUID();

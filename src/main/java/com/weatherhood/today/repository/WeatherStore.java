@@ -207,6 +207,54 @@ public class WeatherStore {
                 .setParameter("limit", limit).getResultList().isEmpty();
     }
 
+    /** Locks the daily KMA counter before taking any batch worker lock.
+     * @param date Korean call date
+     */
+    @Transactional
+    public void lockKmaQuota(LocalDate date) {
+        entityManager.createNativeQuery("""
+                insert into weather_request_quota(provider,request_date,calls) values('kma',:date,0)
+                on conflict(provider,request_date) do nothing
+                """).setParameter("date", date).executeUpdate();
+        entityManager.createNativeQuery("""
+                select calls from weather_request_quota where provider='kma' and request_date=:date for update
+                """).setParameter("date", date).getSingleResult();
+    }
+
+    /** Reserves a batch call while protecting the shared short-forecast allocation.
+     * @param date Korean call date
+     * @param totalLimit total daily KMA calls
+     * @param batchLimit aggregate batch call limit
+     * @param shortLimit combined today and weekly short-forecast call limit
+     * @param shortForecast whether the call belongs to the short-forecast allocation
+     * @return true when the call was reserved
+     */
+    @Transactional
+    public boolean tryReserveKmaBatchCall(LocalDate date, int totalLimit, int batchLimit, int shortLimit,
+                                          boolean shortForecast) {
+        batchLimit = Math.min(batchLimit, Math.max(0, totalLimit - 500));
+        shortLimit = Math.min(shortLimit, 270);
+        lockKmaQuota(date);
+        entityManager.createNativeQuery("""
+                insert into kma_batch_quota(request_date) values(:date) on conflict do nothing
+                """).setParameter("date", date).executeUpdate();
+        Object[] counts = (Object[]) entityManager.createNativeQuery("""
+                select batch_calls,short_calls from kma_batch_quota where request_date=:date for update
+                """).setParameter("date", date).getSingleResult();
+        int batchCalls = ((Number) counts[0]).intValue();
+        int shortCalls = ((Number) counts[1]).intValue();
+        int protectedCalls = shortForecast ? 0 : Math.max(0, shortLimit - shortCalls);
+        if (batchCalls + 1 + protectedCalls > batchLimit || (shortForecast && shortCalls >= shortLimit)
+                || !tryReserveProviderCall("kma", date, totalLimit)) {
+            return false;
+        }
+        entityManager.createNativeQuery("""
+                update kma_batch_quota set batch_calls=batch_calls+1,short_calls=short_calls+:short
+                where request_date=:date
+                """).setParameter("short", shortForecast ? 1 : 0).setParameter("date", date).executeUpdate();
+        return true;
+    }
+
     /**
      * 수집 시각·다음 시도 시각과 성공 여부를 저장한다.
      *
