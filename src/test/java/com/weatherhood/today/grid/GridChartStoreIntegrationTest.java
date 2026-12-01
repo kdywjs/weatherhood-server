@@ -97,6 +97,28 @@ class GridChartStoreIntegrationTest {
     }
 
     @Test
+    void skipsTodayChartsThatCannotSatisfyTheTwelveHourValidityRule() {
+        var start = OffsetDateTime.parse("2026-12-01T00:00:00+09:00");
+        jdbc.sql("""
+                insert into short_grid_chart(issued,target,field,attempts,next_attempt,outcome)
+                select :start + interval '8 hours', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
+                from generate_series(9,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
+                union all
+                select :start - interval '1 hour', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
+                from generate_series(0,11) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
+                """).param("start", start).update();
+        var beforeExpiry = start.plusHours(11);
+        var claim = store.claimNextChart(beforeExpiry, 270, 500).orElseThrow();
+        assertThat(claim.chart().issued()).isEqualTo(start.minusHours(1));
+        assertThat(claim.chart().target()).isEqualTo(start.plusHours(12));
+        var values = store.findMappedCells().stream().collect(Collectors.toMap(GridChartStore.Cell::location,
+                cell -> sampleValue(claim.chart().element())));
+        store.finishChart(claim, values, beforeExpiry, "", beforeExpiry);
+
+        assertThat(store.claimNextChart(beforeExpiry.plusSeconds(1), 270, 500)).isEmpty();
+    }
+
+    @Test
     void fencesLateWorkersAndReservesBatchAndInteractiveQuotaAcrossMidnight() throws Exception {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var one = pool.submit(() -> store.claimNextChart(NIGHT, 2, 3));

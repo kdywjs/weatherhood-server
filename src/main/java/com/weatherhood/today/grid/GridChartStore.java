@@ -123,7 +123,8 @@ class GridChartStore {
                     where t > h
                 ) plan left join short_grid_chart c using (issued,target,field)
                 where exists (select 1 from weather_region where supported and nx is not null and ny is not null)
-                  and issued <= :available and (c.attempts is null or
+                  and issued <= :available and least(target, cast(:now as timestamptz)) <= issued + interval '12 hours'
+                  and (c.attempts is null or
                     (c.outcome <> 'COMPLETE' and c.attempts < 2 and c.next_attempt <= :now))
                 order by issued desc, coalesce(c.attempts,0), target, field limit 1
                 """).param("today", now.toLocalDate().atStartOfDay(KST).toOffsetDateTime())
