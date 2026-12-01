@@ -34,7 +34,7 @@ final class WeeklyGridPlan {
             charts.add(new GridChart(issued, target.plusHours(6), GridChart.Element.TMN));
             charts.add(new GridChart(issued, target.plusHours(15), GridChart.Element.TMX));
         }
-        if (hour >= 8) {
+        if (hour >= 8 && available.toLocalDate().equals(now.atZoneSameInstant(KST).toLocalDate())) {
             var today = available.toLocalDate().atStartOfDay(KST).toOffsetDateTime();
             var previousNight = today.minusHours(1);
             var morning = today.plusHours(8);

@@ -9,6 +9,9 @@ import org.junit.jupiter.api.Test;
 class WeeklyGridPlanTest {
     @Test
     void selectsPublishedReleaseAcrossMidnightAndPublicationDelay() {
+        assertThat(WeeklyGridPlan.chartsAt(time("2026-12-02T00:05:00+09:00")))
+                .allMatch(chart -> !chart.target().toLocalDate().isBefore(time("2026-12-02T00:00:00+09:00")
+                        .toLocalDate()));
         assertThat(WeeklyGridPlan.chartsAt(time("2026-12-02T08:11:00+09:00")))
                 .allMatch(chart -> chart.issued().equals(time("2026-12-01T23:00:00+09:00")));
         assertThat(WeeklyGridPlan.chartsAt(time("2026-12-02T08:12:00+09:00")))

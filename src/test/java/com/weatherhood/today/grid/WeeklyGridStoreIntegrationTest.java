@@ -82,4 +82,17 @@ class WeeklyGridStoreIntegrationTest {
         assertThat(jdbc.sql("select short_calls from kma_batch_quota where request_date=:date")
                 .param("date", MORNING.toLocalDate()).query(Integer.class).single()).isOne();
     }
+
+    @Test
+    void doesNotReclaimTheSameChartInTheFirstTwelveMinutesAfterMidnight() {
+        var midnight = OffsetDateTime.parse("2026-12-02T00:05:00+09:00");
+        var first = store.claimNextWeeklyChart(midnight, 1000, 500, 270).orElseThrow();
+        assertThat(first.chart().target().toLocalDate()).isEqualTo(midnight.toLocalDate());
+        var values = store.findMappedCells().stream()
+                .collect(Collectors.toMap(GridChartStore.Cell::location, cell -> (Object) 1.0));
+        store.finishChart(first, values, midnight.plusSeconds(1), "", midnight.plusSeconds(1));
+        var second = store.claimNextWeeklyChart(midnight.plusSeconds(2), 1000, 500, 270).orElseThrow();
+        assertThat(second.chart()).isNotEqualTo(first.chart());
+        assertThat(second.chart().target().toLocalDate()).isEqualTo(midnight.toLocalDate());
+    }
 }
