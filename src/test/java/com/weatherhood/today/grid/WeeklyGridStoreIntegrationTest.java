@@ -73,6 +73,30 @@ class WeeklyGridStoreIntegrationTest {
     }
 
     @Test
+    void reservesPendingTodayFirstAttemptsAndRecoveryBeforeWeeklyCalls() {
+        var afternoon = OffsetDateTime.parse("2026-12-02T14:36:00+09:00");
+        var start = afternoon.toLocalDate().atStartOfDay().atOffset(afternoon.getOffset());
+        jdbc.sql("""
+                insert into short_grid_chart(issued,target,field,attempts,next_attempt,outcome)
+                select :start + interval '8 hours', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
+                from generate_series(9,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
+                union all
+                select :start - interval '1 hour', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
+                from generate_series(0,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
+                """).param("start", start).update();
+        jdbc.sql("update short_grid_worker set call_date=:date, calls=110 where id=1")
+                .param("date", start.toLocalDate()).update();
+        jdbc.sql("insert into kma_batch_quota(request_date,batch_calls,short_calls) values(:date,132,132)")
+                .param("date", start.toLocalDate()).update();
+
+        // 17시 18면과 23시 72면 및 복구 48회를 남기면 132번째 단기 예약 뒤 여유가 없다.
+        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 500, 270)).isEmpty();
+        jdbc.sql("update kma_batch_quota set batch_calls=131, short_calls=131 where request_date=:date")
+                .param("date", start.toLocalDate()).update();
+        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 500, 270)).isPresent();
+    }
+
+    @Test
     void startsANewKoreanDayWithoutReusingThePreviousDaysWeeklyQuota() {
         jdbc.sql("insert into kma_batch_quota(request_date,batch_calls,short_calls) values(:date,87,87)")
                 .param("date", MORNING.toLocalDate().minusDays(1)).update();

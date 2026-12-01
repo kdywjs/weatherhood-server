@@ -27,11 +27,13 @@ class WeeklyGridStoreTest {
         var slot = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
         var count = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
         var charts = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
+        var pending = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
         var cells = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
         var write = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
         var slotRows = mock(JdbcClient.MappedQuerySpec.class);
         var countRows = mock(JdbcClient.MappedQuerySpec.class);
         var chartRows = mock(JdbcClient.MappedQuerySpec.class);
+        var pendingRows = mock(JdbcClient.MappedQuerySpec.class);
         var cellRows = mock(JdbcClient.MappedQuerySpec.class);
         when(jdbc.sql(anyString())).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
@@ -44,6 +46,9 @@ class WeeklyGridStoreTest {
             if (sql.contains("select issued,target,field,attempts")) {
                 return charts;
             }
+            if (sql.contains("select count(*) from (")) {
+                return pending;
+            }
             if (sql.contains("select distinct nx,ny")) {
                 return cells;
             }
@@ -52,10 +57,12 @@ class WeeklyGridStoreTest {
         doReturn(slotRows).when(slot).query(any(RowMapper.class));
         doReturn(countRows).when(count).query(Integer.class);
         doReturn(chartRows).when(charts).query(any(RowMapper.class));
+        doReturn(pendingRows).when(pending).query(Integer.class);
         doReturn(cellRows).when(cells).query(GridChartStore.Cell.class);
         when(slotRows.optional()).thenReturn(Optional.of(new Object[]{false, 0}));
         when(countRows.optional()).thenReturn(Optional.of(0));
         when(chartRows.list()).thenReturn(List.of());
+        when(pendingRows.single()).thenReturn(0);
         when(cellRows.list()).thenReturn(List.of(new GridChartStore.Cell(61, 125)));
         when(weather.tryReserveKmaBatchCall(NOW.toLocalDate(), 1000, 500, 270, true)).thenReturn(true);
         var store = new GridChartStore(jdbc, weather, new JsonMapper(), 1000);
@@ -71,6 +78,9 @@ class WeeklyGridStoreTest {
         when(countRows.optional()).thenReturn(Optional.of(87));
         assertThat(store.claimNextWeeklyChart(NOW, 1000, 500, 270)).isEmpty();
         when(countRows.optional()).thenReturn(Optional.of(0));
+        when(pendingRows.single()).thenReturn(222);
+        assertThat(store.claimNextWeeklyChart(NOW, 1000, 500, 270)).isEmpty();
+        when(pendingRows.single()).thenReturn(0);
         when(cellRows.list()).thenReturn(List.of());
         assertThat(store.claimNextWeeklyChart(NOW, 1000, 500, 270)).isEmpty();
         when(cellRows.list()).thenReturn(List.of(new GridChartStore.Cell(61, 125)));

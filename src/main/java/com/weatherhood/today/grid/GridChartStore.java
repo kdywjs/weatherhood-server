@@ -61,6 +61,11 @@ class GridChartStore {
         if (shortCalls - todayCalls >= 87) {
             return Optional.empty();
         }
+        int pendingToday = countPendingTodayCharts(now);
+        // 주간 수집 전에 오늘의 미시도 면과 최대 48회의 복구 여유를 같은 단기 한도 안에 남긴다.
+        if (shortCalls + 1 + pendingToday + 48 > shortLimit) {
+            return Optional.empty();
+        }
         var attempts = jdbc.sql("""
                 select issued,target,field,attempts,outcome,next_attempt from short_grid_chart
                 where issued >= :earliest and target >= :start and target < :end
@@ -93,6 +98,24 @@ class GridChartStore {
                     next_attempt=excluded.next_attempt, outcome='RUNNING'
                 """, chart.get()).param("retry", now.plusMinutes(5)).update();
         return Optional.of(new Claim(chart.get(), owner, now));
+    }
+
+    private int countPendingTodayCharts(OffsetDateTime now) {
+        var today = now.toLocalDate().atStartOfDay(KST).toOffsetDateTime();
+        return jdbc.sql("""
+                select count(*) from (
+                    select day_start + make_interval(hours => h) as issued,
+                           day_start + make_interval(hours => t) as target, field
+                    from (values (cast(:today as timestamptz)), (cast(:tomorrow as timestamptz))) days(day_start)
+                    cross join (values (-1), (8), (17)) releases(h)
+                    cross join generate_series(0,23) t
+                    cross join (values ('TMP'), ('SKY'), ('PTY')) vars(field)
+                    where t > h
+                ) plan left join short_grid_chart c using (issued,target,field)
+                where issued < :tomorrow and c.attempts is null
+                  and least(target, cast(:now as timestamptz)) <= issued + interval '12 hours'
+                """).param("today", today).param("tomorrow", today.plusDays(1)).param("now", now)
+                .query(Integer.class).single();
     }
 
     /** 현재 한국 날짜와 가용한 다음 날 1차 작업 중 미완료 차트 한 장만 선점한다. */
