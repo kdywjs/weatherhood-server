@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -31,9 +32,12 @@ import com.weatherhood.today.exception.WeatherCollectionException;
 import com.weatherhood.today.exception.WeatherProviderException;
 import com.weatherhood.today.exception.WeatherProviderException.Reason;
 import com.weatherhood.today.repository.WeatherStore;
+import com.weatherhood.weekly.batch.MidRangeStore;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -231,6 +235,12 @@ class WeatherCollectorUnitTest {
     @Test
     void midRangeAuthenticationFailureBlocksOnlyTheAffectedWeatherProduct() {
         allowReservations();
+        var midStore = mock(MidRangeStore.class);
+        collector.setMidRangeStore(midStore);
+        when(midStore.claim(any(), any(), anyBoolean(), anyInt(), anyInt())).thenAnswer(invocation ->
+                Optional.of(new MidRangeStore.Claim(invocation.getArgument(0), UUID.randomUUID())));
+        when(midStore.finish(any(), any(), any(), anyString(), org.mockito.ArgumentMatchers.anyLong(), anyBoolean()))
+                .thenReturn(true);
         var release = MIDNIGHT.minusHours(6);
         var land = new Request(WeatherSource.MID_LAND, "11B00000", release);
         var temperatures = new Request(WeatherSource.MID_TEMP, "11B10101", release);
@@ -247,7 +257,42 @@ class WeatherCollectorUnitTest {
         verify(provider, times(2)).fetchWeatherData(temperatures);
         verify(provider, times(2)).fetchWeatherData(shortRange);
         verify(store).finishCollectionAttempt(eq(11L), eq("FAILURE"), eq("AUTHENTICATION"), any(OffsetDateTime.class));
-        verify(store).recordCollectionAttempt(land.key(), NOW, NOW.plusMinutes(5), false);
+        verify(midStore).finish(any(), isNull(), any(), eq("AUTHENTICATION"),
+                org.mockito.ArgumentMatchers.anyLong(), eq(true));
+    }
+
+    @Test
+    void midRangeBatchSharesCollectionButDoesNotRecordInteractiveMetrics() {
+        var midStore = mock(MidRangeStore.class);
+        collector.setMidRangeStore(midStore);
+        var request = new Request(WeatherSource.MID_TEMP, "site", MIDNIGHT.minusHours(6));
+        var claim = new MidRangeStore.Claim(request, UUID.randomUUID());
+        when(midStore.claim(eq(request), any(), eq(true), anyInt(), anyInt())).thenReturn(Optional.of(claim));
+        when(provider.fetchWeatherData(request)).thenReturn(EMPTY);
+        when(midStore.finish(eq(claim), eq(EMPTY), any(), eq(""), org.mockito.ArgumentMatchers.anyLong(), eq(false)))
+                .thenReturn(true);
+
+        collector.collectMidRangeBatch(request, NOW);
+
+        verify(provider).fetchWeatherData(request);
+        verify(midStore).finish(eq(claim), eq(EMPTY), any(), eq(""), org.mockito.ArgumentMatchers.anyLong(), eq(false));
+        verify(store, never()).startCollectionAttempt(eq(request), any(), any());
+    }
+
+    @Test
+    void coldMidRangeTimeoutKeepsShortRetryInSharedLease() {
+        allowReservations();
+        var midStore = mock(MidRangeStore.class);
+        collector.setMidRangeStore(midStore);
+        var request = new Request(WeatherSource.MID_TEMP, "site", MIDNIGHT.minusHours(6));
+        var claim = new MidRangeStore.Claim(request, UUID.randomUUID());
+        when(midStore.claim(eq(request), any(), eq(false), anyInt(), anyInt())).thenReturn(Optional.of(claim));
+        when(provider.fetchWeatherData(any())).thenReturn(EMPTY);
+        when(provider.fetchWeatherData(request)).thenThrow(new WeatherProviderException(Reason.TIMEOUT, false, 300));
+
+        collector.refreshWeeklyForecast(GRID, null, request.location(), NOW, true);
+
+        verify(midStore).finish(eq(claim), isNull(), any(), eq("TIMEOUT"), eq(7L), eq(false));
     }
 
     @Test

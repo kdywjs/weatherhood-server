@@ -42,6 +42,24 @@ class WeatherStoreTest {
     private final WeatherStore store = new WeatherStore(entityManager, mapper);
 
     @Test
+    void batchReservationsProtectSharedShortCapacity() {
+        Query statement = mock(Query.class, RETURNS_SELF);
+        Query counts = mock(Query.class, RETURNS_SELF);
+        Query quota = mock(Query.class, RETURNS_SELF);
+        when(entityManager.createNativeQuery(anyString())).thenAnswer(invocation ->
+                invocation.<String>getArgument(0).contains("select batch_calls,short_calls") ? counts : statement);
+        when(entityManager.createNativeQuery(anyString(), eq(Integer.class))).thenReturn(quota);
+        when(counts.getSingleResult()).thenReturn(new Object[] {229, 0}, new Object[] {230, 0},
+                new Object[] {270, 270});
+        when(quota.getResultList()).thenReturn(List.of(1));
+
+        assertThat(store.tryReserveKmaBatchCall(START.toLocalDate(), 1000, 500, 270, false)).isTrue();
+        assertThat(store.tryReserveKmaBatchCall(START.toLocalDate(), 1000, 500, 270, false)).isFalse();
+        assertThat(store.tryReserveKmaBatchCall(START.toLocalDate(), 1000, 500, 270, true)).isFalse();
+        verify(statement, times(3)).getSingleResult();
+    }
+
+    @Test
     void savesOnlyPresentValuesWithNaturalKeyAndCollectionTime() {
         Query query = mock(Query.class, RETURNS_SELF);
         when(entityManager.createNativeQuery(anyString())).thenReturn(query);

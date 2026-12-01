@@ -115,6 +115,8 @@ API 주소는 `https://weatherhood-dev-api.ansandy.co.kr`, 문서 주소는 `htt
 
 `short_grid_chart`의 발표·대상·항목별 `attempts`, `outcome`, `mapped`, `covered`로 완료와 부분 결측을 확인한다. `short_grid_worker`는 마지막 한국 호출일·예약량·다음 호출 가능 시각을 보관한다. HTTP 401·403이면 다음 가능 시각이 PostgreSQL의 `infinity`가 된다. 권한을 확인한 뒤 `update short_grid_worker set available_at=now() where id=1 and owner is null and available_at='infinity'`로 중지를 해제한다. 비활성 배포에서는 작업자 테이블의 예약량이 0이고 차트 이력이 생성되지 않는다(신규 설치 기준).
 
+중기 사전 수집은 `WEATHER_MID_ENABLED=true`로 활성화한다. `WEATHER_MID_BATCH_LIMIT`의 기본값은 500이며 전체 KMA 한도와 요청용 500회를 초과해 배치에 할당하지 않는다. `kma_batch_quota`는 한국 날짜별 모든 배치와 단기 배치 사용량을 기록하며 `weather_request_quota`는 요청을 포함한 전체 사용량이다. `mid_range_job`은 제품·위치·발표별 임대와 시도 결과를, `mid_range_product`는 제품별 중지 상태를 보관한다. 인증이 거부된 제품은 권한 확인 후 `update mid_range_product set available_at=now() where source='<제품>' and available_at='infinity'`로 해제한다. 서버 인스턴스가 보유한 인증 차단도 해제하려면 해당 서버를 재시작한다. 키나 공급처 응답 원문은 진단 기록에 남기지 않는다.
+
 GitHub `dev` 환경에는 `DEV_SSH_KEY`, `DEV_SSH_KNOWN_HOSTS`를 Secrets로, `DEV_SSH_HOST`, `DEV_SSH_PORT`를 Variables로 둔다. 호스트 키는 비밀이 아니지만 무결성을 유지해야 하므로 배포 설정으로 고정한다. 공통 설정은 [배포 Compose](../deploy/compose.yaml)에서 관리한다. 서버의 Compose·배포 스크립트는 root 소유이며 Actions가 임의로 덮어쓰지 못한다. 배포 기반 변경 시 관리 SSH로 검증된 파일을 별도 설치한다.
 
 - PostgreSQL 데이터는 전용 영구 볼륨에 저장한다. 서버 컨테이너 교체나 배포 임시 디렉터리 정리가 DB 삭제로 이어지지 않아야 한다.

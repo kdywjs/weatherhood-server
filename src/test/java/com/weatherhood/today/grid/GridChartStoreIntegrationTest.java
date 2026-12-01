@@ -40,7 +40,7 @@ class GridChartStoreIntegrationTest {
 
     @BeforeEach
     void resetCharts() {
-        jdbc.sql("truncate short_grid_chart, weather_value, weather_request_quota").update();
+        jdbc.sql("truncate short_grid_chart, weather_value, weather_request_quota, kma_batch_quota").update();
         jdbc.sql("update short_grid_worker set owner=null, available_at='-infinity', call_date=null, calls=0").update();
     }
 
@@ -115,8 +115,10 @@ class GridChartStoreIntegrationTest {
             assertThat(store.claimNextChart(NIGHT.plusMinutes(4), 3, 3)).isEmpty();
             assertThat(store.claimNextChart(NIGHT.plusMinutes(9), 2, 3)).isEmpty();
             assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 4)).isTrue();
-            assertThat(store.claimNextChart(NIGHT.plusMinutes(9), 4, 3)).isEmpty();
-            assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 4)).isTrue();
+            var third = store.claimNextChart(NIGHT.plusMinutes(9), 4, 3).orElseThrow();
+            store.finishChart(third, Map.of(), NIGHT.plusMinutes(9), "UNAVAILABLE", NIGHT.plusMinutes(9));
+            assertThat(store.claimNextChart(NIGHT.plusMinutes(10), 4, 3)).isEmpty();
+            assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 5)).isTrue();
             assertThat(store.claimNextChart(NIGHT.plusHours(1), 2, 3)).isPresent();
         }
     }
@@ -129,6 +131,47 @@ class GridChartStoreIntegrationTest {
         assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 1000)).isTrue();
         assertThat(jdbc.sql("select outcome from short_grid_chart").query(String.class).single())
                 .isEqualTo("AUTHENTICATION");
+    }
+
+    @Test
+    void secondaryBatchProtectsRemainingTodayReservations() {
+        var date = NIGHT.toLocalDate();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 4, 2, false)).isTrue();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 4, 2, false)).isTrue();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 4, 2, false)).isFalse();
+        var claim = store.claimNextChart(NIGHT, 2, 4).orElseThrow();
+        store.finishChart(claim, Map.of(), NIGHT, "UNAVAILABLE", NIGHT);
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 4, 2, false)).isFalse();
+        assertThat(store.claimNextChart(NIGHT.plusSeconds(1), 2, 4)).isPresent();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 4, 2, false)).isFalse();
+        assertThat(weather.tryReserveProviderCall("kma", date, 5)).isTrue();
+    }
+
+    @Test
+    void concurrentSecondaryReservationsCannotConsumeTodayAllocation() throws Exception {
+        var date = NIGHT.toLocalDate();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var jobs = Stream.generate(() -> pool.submit(() -> weather.tryReserveKmaBatchCall(date, 1000, 5, 3, false)))
+                    .limit(12).toList();
+            int reserved = 0;
+            for (var job : jobs) {
+                if (job.get()) {
+                    reserved++;
+                }
+            }
+            assertThat(reserved).isEqualTo(2);
+            assertThat(jdbc.sql("select calls from weather_request_quota where provider='kma' and request_date=:day")
+                    .param("day", date).query(Integer.class).single()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void secondaryBatchProtectsShortAllocationAgainstOverallQuota() {
+        var date = NIGHT.toLocalDate();
+        jdbc.sql("insert into weather_request_quota(provider,request_date,calls) values('kma',:date,800)")
+                .param("date", date).update();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 500, 270, false)).isFalse();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 500, 270, true)).isTrue();
     }
 
     @Test
