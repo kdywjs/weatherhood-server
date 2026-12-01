@@ -121,6 +121,8 @@ public class MidRangeStore {
     public boolean finish(Claim claim, Result result, OffsetDateTime now, String failure, long retrySeconds,
                           boolean blockProduct) {
         var request = claim.request();
+        jdbc.sql("select source from mid_range_product where source=:source for update")
+                .param("source", request.source().name()).query(String.class).single();
         var owner = jdbc.sql("""
                 select owner from mid_range_job where source=:source and location=:location and issued=:issued
                     and owner=:owner and lease_until > :now for update

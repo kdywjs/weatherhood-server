@@ -166,6 +166,15 @@ class GridChartStoreIntegrationTest {
     }
 
     @Test
+    void secondaryBatchProtectsShortAllocationAgainstOverallQuota() {
+        var date = NIGHT.toLocalDate();
+        jdbc.sql("insert into weather_request_quota(provider,request_date,calls) values('kma',:date,800)")
+                .param("date", date).update();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 500, 270, false)).isFalse();
+        assertThat(weather.tryReserveKmaBatchCall(date, 1000, 500, 270, true)).isTrue();
+    }
+
+    @Test
     void retriesOnlyMissingChartOnceAndPreservesExistingValuesAcrossPartialResponses() {
         var now = NIGHT.plusHours(1);
         var partial = store.claimNextChart(now, 270, 730).orElseThrow();

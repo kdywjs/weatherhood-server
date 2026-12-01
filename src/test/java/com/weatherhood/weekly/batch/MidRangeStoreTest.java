@@ -29,6 +29,7 @@ class MidRangeStoreTest {
     private final JdbcClient.StatementSpec statement = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
     private final JdbcClient.MappedQuerySpec<Boolean> booleans = mock(JdbcClient.MappedQuerySpec.class);
     private final JdbcClient.MappedQuerySpec<UUID> owners = mock(JdbcClient.MappedQuerySpec.class);
+    private final JdbcClient.MappedQuerySpec<String> products = mock(JdbcClient.MappedQuerySpec.class);
     private final JdbcClient.MappedQuerySpec<Request> requests = mock(JdbcClient.MappedQuerySpec.class);
     private final WeatherStore weather = mock(WeatherStore.class);
     private final MidRangeStore store = new MidRangeStore(jdbc, weather);
@@ -38,6 +39,7 @@ class MidRangeStoreTest {
         when(jdbc.sql(anyString())).thenReturn(statement);
         when(statement.query(Boolean.class)).thenReturn(booleans);
         when(statement.query(UUID.class)).thenReturn(owners);
+        when(statement.query(String.class)).thenReturn(products);
         when(statement.query(org.mockito.ArgumentMatchers.<RowMapper<Request>>any())).thenReturn(requests);
         when(booleans.single()).thenReturn(true);
         when(weather.tryReserveProviderCall(anyString(), any(), anyInt())).thenReturn(true);

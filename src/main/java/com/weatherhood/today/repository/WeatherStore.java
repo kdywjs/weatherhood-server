@@ -245,7 +245,7 @@ public class WeatherStore {
         int shortCalls = ((Number) counts[1]).intValue();
         int protectedCalls = shortForecast ? 0 : Math.max(0, shortLimit - shortCalls);
         if (batchCalls + 1 + protectedCalls > batchLimit || (shortForecast && shortCalls >= shortLimit)
-                || !tryReserveProviderCall("kma", date, totalLimit)) {
+                || !tryReserveProviderCall("kma", date, totalLimit - protectedCalls)) {
             return false;
         }
         entityManager.createNativeQuery("""

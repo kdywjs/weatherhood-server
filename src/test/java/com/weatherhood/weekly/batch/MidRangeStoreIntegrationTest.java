@@ -77,4 +77,17 @@ class MidRangeStoreIntegrationTest {
         jdbc.sql("update mid_range_product set available_at='infinity'").update();
         assertThat(store.findNext(REQUEST.release(), NOW)).isEmpty();
     }
+
+    @Test
+    void concurrentClaimAndProviderFailureDoNotDeadlock() throws Exception {
+        var claim = store.claim(REQUEST, NOW, false, 1000, 500).orElseThrow();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var finish = pool.submit(() -> store.finish(claim, null, NOW.plusSeconds(1),
+                    "AUTHENTICATION", 300, true));
+            var competing = pool.submit(() -> store.claim(REQUEST, NOW.plusSeconds(1), false, 1000, 500));
+            assertThat(finish.get(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(competing.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEmpty();
+            assertThat(store.claim(REQUEST, NOW.plusMinutes(10), false, 1000, 500)).isEmpty();
+        }
+    }
 }
