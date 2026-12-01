@@ -235,7 +235,15 @@ public final class WeatherNormalizer {
         };
     }
 
-    private static Object normalizeValue(WeatherSource source, WeatherField field, String raw, OffsetDateTime target) {
+    /**
+     * 공급 유형과 항목의 허용 범위 및 코드표로 원시값을 검사한다.
+     * @param source 공급 자료 종류
+     * @param field 저장할 날씨 항목
+     * @param raw 공급 원시값
+     * @param target 대상 시각
+     * @return 정규화한 값, 결측·미지원 코드는 null
+     */
+    public static Object normalizeValue(WeatherSource source, WeatherField field, String raw, OffsetDateTime target) {
         if (raw == null || raw.isBlank()) {
             return null;
         }

@@ -129,6 +129,22 @@ public class WeatherCollector {
         this.kasiDailyLimit = kasiDailyLimit;
     }
 
+    /**
+     * 요청과 같은 기상청 동시성 한도에서 대기 중인 요청에 양보하며 배치 한 건을 처리한다.
+     * @param batch 격자 한 면의 선점·호출·저장 작업
+     */
+    public void runGridBatchIfAvailable(Runnable batch) {
+        var permits = providerPermits.get("kma");
+        if (permits.hasQueuedThreads() || !permits.tryAcquire()) {
+            return;
+        }
+        try {
+            batch.run();
+        } finally {
+            permits.release();
+        }
+    }
+
     @PreDestroy
     void close() {
         timer.shutdownNow();
