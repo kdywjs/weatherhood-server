@@ -30,6 +30,9 @@ class NationalGridBatch {
     private final Clock clock;
     private final int batchLimit;
     private final int sharedCeiling;
+    private final int totalLimit;
+    @Value("${weather.grid.weekly-enabled:false}")
+    private boolean weeklyEnabled;
 
     NationalGridBatch(GridChartStore store, GridChartClient client, WeatherCollector collector, Clock clock,
                       @Value("${weather.kma-daily-limit:1000}") int kmaLimit,
@@ -44,6 +47,7 @@ class NationalGridBatch {
         this.clock = clock.withZone(KST);
         this.batchLimit = batchLimit;
         this.sharedCeiling = kmaLimit - reserve;
+        this.totalLimit = kmaLimit;
     }
 
     @PostConstruct
@@ -58,8 +62,14 @@ class NationalGridBatch {
 
     void pollCharts() {
         try {
-            collector.runGridBatchIfAvailable(() -> store.claimNextChart(OffsetDateTime.now(clock), batchLimit,
-                    sharedCeiling).ifPresent(this::collectChart));
+            collector.runGridBatchIfAvailable(() -> {
+                var now = OffsetDateTime.now(clock);
+                var claim = store.claimNextChart(now, batchLimit, sharedCeiling);
+                if (claim.isEmpty() && weeklyEnabled) {
+                    claim = store.claimNextWeeklyChart(now, totalLimit, sharedCeiling, 270);
+                }
+                claim.ifPresent(this::collectChart);
+            });
         } catch (RuntimeException exception) {
             LOG.error("Grid chart processing failed type={}", exception.getClass().getSimpleName());
         }

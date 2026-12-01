@@ -4,10 +4,12 @@ import static com.weatherhood.today.service.WeatherSchedule.KST;
 
 import com.weatherhood.today.repository.WeatherStore;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -31,6 +33,66 @@ class GridChartStore {
     }
 
     record Claim(GridChart chart, UUID owner, OffsetDateTime reservedAt) {
+    }
+
+    private record ChartAttempt(GridChart chart, int attempts, String outcome, OffsetDateTime nextAttempt) {
+    }
+
+    /** 오늘 작업자와 면 이력을 공유해 주간 면을 한 장 선점한다. */
+    @Transactional
+    public Optional<Claim> claimNextWeeklyChart(OffsetDateTime now, int totalLimit, int batchLimit, int shortLimit) {
+        weather.lockKmaQuota(now.toLocalDate());
+        var slot = jdbc.sql("""
+                select owner is not null, case when call_date=:date then calls else 0 end
+                from short_grid_worker where id=1 and available_at <= :now for update skip locked
+                """).param("date", now.toLocalDate()).param("now", now)
+                .query((rs, row) -> new Object[]{rs.getBoolean(1), rs.getInt(2)}).optional();
+        if (slot.isEmpty()) {
+            return Optional.empty();
+        }
+        if ((Boolean) slot.get()[0]) {
+            jdbc.sql("update short_grid_chart set outcome='LEASE_EXPIRED' where outcome='RUNNING'").update();
+            jdbc.sql("update short_grid_worker set owner=null where id=1").update();
+        }
+        int todayCalls = (Integer) slot.get()[1];
+        int shortCalls = jdbc.sql("select short_calls from kma_batch_quota where request_date=:date")
+                .param("date", now.toLocalDate()).query(Integer.class).optional().orElse(0);
+        // 주간 최초 수집 87면을 상한으로 두어 오늘 135면과 최대 48회 복구 여유를 남긴다.
+        if (shortCalls - todayCalls >= 87) {
+            return Optional.empty();
+        }
+        var attempts = jdbc.sql("""
+                select issued,target,field,attempts,outcome,next_attempt from short_grid_chart
+                where issued >= :earliest and target >= :start and target < :end
+                """).param("start", now.toLocalDate().atStartOfDay(KST).toOffsetDateTime())
+                .param("earliest", now.toLocalDate().atStartOfDay(KST).minusHours(1).toOffsetDateTime())
+                .param("end", now.toLocalDate().plusDays(6).atStartOfDay(KST).toOffsetDateTime())
+                .query((rs, row) -> new ChartAttempt(new GridChart(
+                        rs.getObject(1, OffsetDateTime.class).atZoneSameInstant(KST).toOffsetDateTime(),
+                        rs.getObject(2, OffsetDateTime.class).atZoneSameInstant(KST).toOffsetDateTime(),
+                        GridChart.Element.valueOf(rs.getString(3))), rs.getInt(4), rs.getString(5),
+                        rs.getObject(6, OffsetDateTime.class))).list().stream()
+                .collect(Collectors.toMap(ChartAttempt::chart, value -> value));
+        var chart = WeeklyGridPlan.chartsAt(now).stream().filter(candidate -> {
+            var attempt = attempts.get(candidate);
+            return attempt == null || (!attempt.outcome().equals("COMPLETE") && attempt.attempts() < 2
+                    && !attempt.nextAttempt().isAfter(now));
+        }).min(Comparator.comparingInt((GridChart candidate) -> attempts.containsKey(candidate) ? 1 : 0)
+                .thenComparing(GridChart::target).thenComparing(candidate -> candidate.element().name()));
+        if (chart.isEmpty() || findMappedCells().isEmpty()
+                || !weather.tryReserveKmaBatchCall(now.toLocalDate(), totalLimit, batchLimit, shortLimit, true)) {
+            return Optional.empty();
+        }
+        UUID owner = UUID.randomUUID();
+        jdbc.sql("update short_grid_worker set owner=:owner, available_at=:lease where id=1")
+                .param("owner", owner).param("lease", now.plusMinutes(2)).update();
+        bindChart("""
+                insert into short_grid_chart(issued,target,field,attempts,next_attempt,outcome)
+                values (:issued,:target,:field,1,:retry,'RUNNING')
+                on conflict (issued,target,field) do update set attempts=short_grid_chart.attempts+1,
+                    next_attempt=excluded.next_attempt, outcome='RUNNING'
+                """, chart.get()).param("retry", now.plusMinutes(5)).update();
+        return Optional.of(new Claim(chart.get(), owner, now));
     }
 
     /** 현재 한국 날짜와 가용한 다음 날 1차 작업 중 미완료 차트 한 장만 선점한다. */

@@ -92,6 +92,7 @@ class GridChartStoreIntegrationTest {
             case TMP -> 0.0;
             case SKY -> "clear";
             case PTY -> "none";
+            case POP, TMN, TMX -> throw new IllegalArgumentException("Unexpected today chart: " + element);
         };
     }
 

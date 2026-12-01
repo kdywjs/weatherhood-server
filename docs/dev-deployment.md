@@ -113,6 +113,8 @@ API 주소는 `https://weatherhood-dev-api.ansandy.co.kr`, 문서 주소는 `htt
 
 전국 단기 격자 배치는 `WEATHER_GRID_ENABLED=false`가 기본이다. dev 계정의 TMP·SKY·PTY 격자 응답을 같은 발표·대상 시각의 지점 응답과 대조하고 전송량·계정 한도를 확인한 뒤 활성화한다. 활성화할 때 `WEATHER_GRID_DAILY_LIMIT`(1~270)과 `WEATHER_GRID_REQUEST_RESERVE`(양수, `WEATHER_KMA_DAILY_LIMIT` 미만)를 지정한다. 배포 호스트의 Compose 설정을 설치한 후 서버 컨테이너를 재생성해야 환경 변수가 반영된다. [수집 일정과 유효성 기준](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/today-weather/design.md#전국-단기예보-격자-배치)
 
+주간 가까운 날짜 격자 확장은 `WEATHER_GRID_WEEKLY_ENABLED=false`가 기본이며 오늘 배치 활성화가 선행된다. 활성화 전에 POP·TMN·TMX의 공급 표본과 공용 쿼터를 확인한다. 주간 추가 호출은 한국 날짜별 최대 87회이고 기존 오늘 배치와 단기 상한 270회를 공유한다. 완료·실패와 실사용량은 같은 `short_grid_chart`, `short_grid_worker`, `kma_batch_quota`에서 확인한다. 비활성화는 주간 변수만 `false`로 변경해 서버를 재생성하며 기존 오늘 배치 설정은 유지한다.
+
 `short_grid_chart`의 발표·대상·항목별 `attempts`, `outcome`, `mapped`, `covered`로 완료와 부분 결측을 확인한다. `short_grid_worker`는 마지막 한국 호출일·예약량·다음 호출 가능 시각을 보관한다. HTTP 401·403이면 다음 가능 시각이 PostgreSQL의 `infinity`가 된다. 권한을 확인한 뒤 `update short_grid_worker set available_at=now() where id=1 and owner is null and available_at='infinity'`로 중지를 해제한다. 비활성 배포에서는 작업자 테이블의 예약량이 0이고 차트 이력이 생성되지 않는다(신규 설치 기준).
 
 중기 사전 수집은 `WEATHER_MID_ENABLED=true`로 활성화한다. `WEATHER_MID_BATCH_LIMIT`의 기본값은 500이며 전체 KMA 한도와 요청용 500회를 초과해 배치에 할당하지 않는다. `kma_batch_quota`는 한국 날짜별 모든 배치와 단기 배치 사용량을 기록하며 `weather_request_quota`는 요청을 포함한 전체 사용량이다. `mid_range_job`은 제품·위치·발표별 임대와 시도 결과를, `mid_range_product`는 제품별 중지 상태를 보관한다. 인증이 거부된 제품은 권한 확인 후 `update mid_range_product set available_at=now() where source='<제품>' and available_at='infinity'`로 해제한다. 서버 인스턴스가 보유한 인증 차단도 해제하려면 해당 서버를 재시작한다. 키나 공급처 응답 원문은 진단 기록에 남기지 않는다.

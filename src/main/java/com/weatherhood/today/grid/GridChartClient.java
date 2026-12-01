@@ -75,7 +75,7 @@ class GridChartClient {
         var values = new HashMap<String, Object>();
         for (var cell : cells) {
             int index = (cell.ny() - 1) * WIDTH + cell.nx() - 1;
-            Double number = WeatherNormalizer.parseNumberInRange(tokens[index].strip(), -100, 70);
+            Double number = WeatherNormalizer.parseNumberInRange(tokens[index].strip(), -100, 100);
             if (number == null || number == -99) {
                 continue;
             }
