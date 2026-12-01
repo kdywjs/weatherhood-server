@@ -111,6 +111,10 @@ API 주소는 `https://weatherhood-dev-api.ansandy.co.kr`, 문서 주소는 `htt
 
 런타임 설정은 서버의 `/opt/weatherhood-dev/.env`에서 읽는다. root 소유·600 권한으로 API 키와 테스트 DB 비밀번호를 보관하며, 일반 배포가 이 파일을 교체하지 않는다. 변수 목록은 [runtime.env.example](../deploy/runtime.env.example)에 둔다. Docker 이미지에는 비밀값을 넣지 않는다.
 
+전국 단기 격자 배치는 `WEATHER_GRID_ENABLED=false`가 기본이다. dev 계정의 TMP·SKY·PTY 격자 응답을 같은 발표·대상 시각의 지점 응답과 대조하고 전송량·계정 한도를 확인한 뒤 활성화한다. 활성화할 때 `WEATHER_GRID_DAILY_LIMIT`(1~270)과 `WEATHER_GRID_REQUEST_RESERVE`(양수, `WEATHER_KMA_DAILY_LIMIT` 미만)를 지정한다. 배포 호스트의 Compose 설정을 설치한 후 서버 컨테이너를 재생성해야 환경 변수가 반영된다. [수집 일정과 유효성 기준](https://github.com/kdywjs/weatherhood-specs/blob/main/specs/today-weather/design.md#전국-단기예보-격자-배치)
+
+`short_grid_chart`의 발표·대상·항목별 `attempts`, `outcome`, `mapped`, `covered`로 완료와 부분 결측을 확인한다. `short_grid_worker`는 마지막 한국 호출일·예약량·다음 호출 가능 시각을 보관한다. HTTP 401·403이면 다음 가능 시각이 PostgreSQL의 `infinity`가 된다. 권한을 확인한 뒤 `update short_grid_worker set available_at=now() where id=1 and owner is null and available_at='infinity'`로 중지를 해제한다. 비활성 배포에서는 작업자 테이블의 예약량이 0이고 차트 이력이 생성되지 않는다(신규 설치 기준).
+
 GitHub `dev` 환경에는 `DEV_SSH_KEY`, `DEV_SSH_KNOWN_HOSTS`를 Secrets로, `DEV_SSH_HOST`, `DEV_SSH_PORT`를 Variables로 둔다. 호스트 키는 비밀이 아니지만 무결성을 유지해야 하므로 배포 설정으로 고정한다. 공통 설정은 [배포 Compose](../deploy/compose.yaml)에서 관리한다. 서버의 Compose·배포 스크립트는 root 소유이며 Actions가 임의로 덮어쓰지 못한다. 배포 기반 변경 시 관리 SSH로 검증된 파일을 별도 설치한다.
 
 - PostgreSQL 데이터는 전용 영구 볼륨에 저장한다. 서버 컨테이너 교체나 배포 임시 디렉터리 정리가 DB 삭제로 이어지지 않아야 한다.

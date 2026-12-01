@@ -137,7 +137,12 @@ public class HttpWeatherProvider implements WeatherProvider {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), status, resultCode);
     }
 
-    static long parseRetryAfterSeconds(String value) {
+    /**
+     * 공급처 Retry-After를 초로 변환하고 최소 5분의 지연을 적용한다.
+     * @param value 초 또는 HTTP 날짜로 표시한 헤더 값
+     * @return 재시도까지 기다릴 초
+     */
+    public static long parseRetryAfterSeconds(String value) {
         try {
             return Math.max(300, Long.parseLong(value));
         } catch (NumberFormatException exception) {
