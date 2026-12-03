@@ -85,7 +85,8 @@ class TodayWeatherIntegrationTest {
     void removeTestRegions() {
         regions.deleteAllById(
                 List.of("http-partial", "http-historical", "unsupported", "unmapped", "http-sun", "http-sun-partial",
-                        "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test", "cache-failed"));
+                        "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test", "cache-failed",
+                        "forecast-fallback"));
     }
 
     HttpResponse<String> get(String query) throws Exception {
@@ -94,6 +95,29 @@ class TodayWeatherIntegrationTest {
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/weather/today" + query))
                             .GET().build(), HttpResponse.BodyHandlers.ofString());
         }
+    }
+
+    @Test
+    void servesYesterdayForecastForCurrentHourWhenTodayReleaseOmitsTemperature() throws Exception {
+        regions.save(new WeatherRegion("forecast-fallback", "저장 예보", true, 19, 48, null, null));
+        var target = now.withMinute(0);
+        var yesterday = target.minusDays(1).withHour(23);
+        var morning = target.withHour(8);
+        store.saveWeatherData(List.of(
+                new WeatherDatum(WeatherSource.SHORT, "19,48", WeatherField.TEMPERATURE, target, yesterday, 0.0),
+                new WeatherDatum(WeatherSource.SHORT, "19,48", WeatherField.SKY, target, yesterday, "clear")),
+                yesterday);
+        store.saveWeatherData(List.of(
+                new WeatherDatum(WeatherSource.SHORT, "19,48", WeatherField.TEMPERATURE, target, morning, null),
+                new WeatherDatum(WeatherSource.SHORT, "19,48", WeatherField.SKY, target, morning, "cloudy")), morning);
+        var response = get("?regionId=forecast-fallback");
+        assertThat(response.statusCode()).isEqualTo(200);
+        var data = json.readTree(response.body()).path("data");
+        assertThat(data.at("/current/temperatureC").isNumber()).isTrue();
+        assertThat(data.at("/current/temperatureC").asDouble()).isZero();
+        assertThat(data.at("/hourly/12:00/temperatureC")).isEqualTo(data.at("/current/temperatureC"));
+        assertThat(data.at("/hourly/12:00/sky").asString()).isEqualTo("cloudy");
+        assertThat(data.at("/hourly/13:00").isNull()).isTrue();
     }
 
     @Test

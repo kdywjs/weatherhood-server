@@ -47,7 +47,7 @@ class WeatherPolicyTest {
     }
 
     @Test
-    void currentBoundaryAndForecastExpiry() {
+    void expiresOnlyCurrentObservationAfterTwoHours() {
         var result = composer.composeTodayWeather(region, now.toLocalDate(), now,
                 List.of(d(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, 10, 10, 3),
                         d(WeatherSource.ULTRA, WeatherField.TEMPERATURE, 13, 6, 5),
@@ -59,8 +59,8 @@ class WeatherPolicyTest {
                         d(WeatherSource.ULTRA, WeatherField.TEMPERATURE, 13, 6, 5),
                         d(WeatherSource.SHORT, WeatherField.TEMPERATURE, 14, 0, 6)));
         assertThat(expired.current().temperatureC()).isNull();
-        assertThat(expired.hourly().get("13:00")).isNull();
-        assertThat(expired.hourly().get("14:00")).isNull();
+        assertThat(expired.hourly().get("13:00").temperatureC()).isEqualTo(5);
+        assertThat(expired.hourly().get("14:00").temperatureC()).isEqualTo(6);
         assertThat(expired.hourly().get("10:00").temperatureC()).isEqualTo(3);
     }
 
@@ -142,7 +142,7 @@ class WeatherPolicyTest {
         var result = composer.composeTodayWeather(region, afternoon.toLocalDate(), afternoon, data);
         assertThat(result.hourly().get("00:00").sky()).isEqualTo("cloudy");
         assertThat(result.hourly().get("00:00").precipitationProbabilityPercent()).isEqualTo(60);
-        assertThat(result.hourly().get("01:00")).isNull();
+        assertThat(result.hourly().get("01:00").sky()).isEqualTo("clear");
         assertThat(result.hourly().get("02:00")).isNull();
     }
 
@@ -163,7 +163,7 @@ class WeatherPolicyTest {
         assertThat(result.daily().temperatureMinC()).isEqualTo(4);
         assertThat(result.daily().temperatureMaxC()).isEqualTo(18);
         var nextDay = composer.composeTodayWeather(region, late.plusDays(1).toLocalDate(), late.plusDays(1), data);
-        assertThat(nextDay.daily().temperatureMinC()).isNull();
+        assertThat(nextDay.daily().temperatureMinC()).isEqualTo(-1);
         assertThat(nextDay.daily().temperatureMaxC()).isNull();
     }
 }

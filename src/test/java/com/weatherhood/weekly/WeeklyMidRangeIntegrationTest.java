@@ -109,17 +109,22 @@ class WeeklyMidRangeIntegrationTest {
             assertThat(MIDDLE_QUERIES).hasSize(2);
 
             FORBIDDEN.set(true);
-            // A new Korean date uses a different mid-range publication and expires the first snapshot.
+            // A new Korean date uses a different mid-range publication while the first snapshot still covers the target.
             when(clock.instant()).thenReturn(NOW.plusDays(1).toInstant());
             var fallback = weekly(client, ansan);
             assertThat(findDay(fallback, MID_DATE).path("temperatureMinC").asDouble()).isZero();
-            assertThat(findDay(fallback, MID_DATE).path("temperatureMaxC").isNull()).isTrue();
+            assertThat(findDay(fallback, MID_DATE).path("temperatureMaxC").asDouble()).isEqualTo(15);
             await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> assertThat(
                     jdbc.sql("select count(*) from weather_collection_attempt where failure_reason='AUTHENTICATION'"
                             + " and source in ('MID_LAND', 'MID_TEMP')").query(Long.class).single()).isEqualTo(2));
 
             var other = weekly(client, regionId("1168058000"));
-            assertThat(findDay(other, MID_DATE).at("/morning/sky").asString()).isEqualTo("clear");
+            var cachedMorning = findDay(other, MID_DATE).path("morning");
+            assertThat(cachedMorning.path("sky").asString()).isEqualTo("cloudy");
+            assertThat(cachedMorning.path("forecastAt").isNull()).isTrue();
+            await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                    assertThat(findDay(weekly(client, regionId("1168058000")), MID_DATE)
+                            .at("/morning/sky").asString()).isEqualTo("clear"));
             assertThat(MIDDLE_QUERIES).hasSize(4);
         }
     }

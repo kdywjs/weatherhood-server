@@ -63,14 +63,14 @@ class WeeklyWeatherServiceTest {
     }
 
     @Test
-    void servesCacheAndRefreshesInBackgroundAfterFilteringFutureAndStaleIssues() {
+    void servesCacheAndRefreshesInBackgroundWithOlderTargetedForecastsWhileIgnoringFutureIssues() {
         configureRegionWithMidRangeCodes();
         var nextDay = START.plusDays(1);
         when(store.findWeeklyForecast(GRID, START, START.plusDays(7))).thenReturn(List.of(
                 forecast(WeatherField.MIN, START, START.minusHours(1), 5.0),
-                forecast(WeatherField.MAX, START, START.minusHours(2), 100.0),
+                forecast(WeatherField.MAX, START, START.minusHours(2), 10.0),
                 forecast(WeatherField.MAX, START, NOW.plusMinutes(1), 99.0),
-                forecast(WeatherField.MIN, nextDay, NOW.minusHours(13), 99.0),
+                forecast(WeatherField.MIN, nextDay, NOW.minusHours(13), -1.0),
                 forecast(WeatherField.MAX, nextDay, NOW.minusHours(12), 13.0),
                 forecast(WeatherField.SKY, START.plusHours(9), NOW.minusHours(2), "clear")
         ));
@@ -87,10 +87,10 @@ class WeeklyWeatherServiceTest {
         var today = response.daily().getFirst();
         assertThat(today.date()).isEqualTo(START.toLocalDate());
         assertThat(today.temperatureMinC()).isEqualTo(5.0);
-        assertThat(today.temperatureMaxC()).isNull();
+        assertThat(today.temperatureMaxC()).isEqualTo(10);
         assertThat(today.morning().sky()).isEqualTo("clear");
         var tomorrow = response.daily().getLast();
-        assertThat(tomorrow.temperatureMinC()).isNull();
+        assertThat(tomorrow.temperatureMinC()).isEqualTo(-1);
         assertThat(tomorrow.temperatureMaxC()).isEqualTo(13.0);
         verify(collector).refreshInBackground(eq(
                 "weekly:" + GRID + ":" + LAND + ":" + TEMP + ":" + START), any(Runnable.class));

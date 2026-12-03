@@ -52,9 +52,29 @@ class WeatherComposerTest {
         assertThat(hour.temperatureC()).isEqualTo(8.0);
         assertThat(hour.sky()).isEqualTo("clear");
         assertThat(hour.precipitationAmount()).isEqualTo(rain);
-        assertThat(hour.humidityPercent()).isNull();
+        assertThat(hour.humidityPercent()).isEqualTo(90);
         assertThat(hour.windSpeedMps()).isNull();
         assertThat(WeatherComposer.hasNoWeatherData(result)).isFalse();
+    }
+
+    @Test
+    void fillsCurrentFromThisHoursForecastUntilAnObservationArrives() {
+        var previousIssue = START.minusHours(7);
+        var yesterday = grid(WeatherSource.SHORT, WeatherField.TEMPERATURE, CURRENT_HOUR, previousIssue, 0.0);
+        var newMissing = grid(WeatherSource.SHORT, WeatherField.TEMPERATURE, CURRENT_HOUR, START.plusHours(8), null);
+        var otherHour = grid(WeatherSource.SHORT, WeatherField.TEMPERATURE, CURRENT_HOUR.plusHours(1),
+                START.plusHours(8), 9.0);
+        var ultra = grid(WeatherSource.ULTRA, WeatherField.TEMPERATURE, CURRENT_HOUR, CURRENT_HOUR.minusHours(1), 1.0);
+        var observed = grid(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, CURRENT_HOUR.minusHours(1),
+                CURRENT_HOUR.minusHours(1), 2.0);
+        var cached = composer.composeTodayWeather(REGION, NOW.toLocalDate(), NOW, List.of(yesterday, newMissing,
+                otherHour));
+        assertThat(cached.current().temperatureC()).isZero();
+        assertThat(cached.hourly().get("10:00").temperatureC()).isZero();
+        assertThat(composer.composeTodayWeather(REGION, NOW.toLocalDate(), NOW, List.of(yesterday, ultra))
+                .current().temperatureC()).isEqualTo(1.0);
+        assertThat(composer.composeTodayWeather(REGION, NOW.toLocalDate(), NOW, List.of(yesterday, ultra, observed))
+                .current().temperatureC()).isEqualTo(2.0);
     }
 
     @Test
@@ -110,7 +130,7 @@ class WeatherComposerTest {
     }
 
     @Test
-    void futureDailyExtremesUseAFreshnessWindowWithoutDerivingExtremesFromHours() {
+    void futureDailyExtremesRetainLatestForecastForEachField() {
         var date = NOW.toLocalDate().plusDays(1);
         var target = START.plusDays(1).plusHours(6);
         var data = List.of(
@@ -122,7 +142,7 @@ class WeatherComposerTest {
         var result = composer.composeTodayWeather(REGION, date, NOW, data);
 
         assertThat(result.daily().temperatureMinC()).isEqualTo(2.0);
-        assertThat(result.daily().temperatureMaxC()).isNull();
+        assertThat(result.daily().temperatureMaxC()).isEqualTo(13);
         assertThat(result.hourly().get("06:00").temperatureC()).isEqualTo(12.0);
     }
 
@@ -146,7 +166,7 @@ class WeatherComposerTest {
                 Arguments.of(WeatherSource.MID_TEMP, NOW, START, 8.0, false),
                 Arguments.of(WeatherSource.SHORT, CURRENT_HOUR, CURRENT_HOUR.plusMinutes(1), 8.0, false),
                 Arguments.of(WeatherSource.SHORT, CURRENT_HOUR, CURRENT_HOUR.minusHours(12), 8.0, true),
-                Arguments.of(WeatherSource.ULTRA, CURRENT_HOUR, CURRENT_HOUR.minusHours(6).minusMinutes(1), 8.0, false),
+                Arguments.of(WeatherSource.ULTRA, CURRENT_HOUR, CURRENT_HOUR.minusHours(6).minusMinutes(1), 8.0, true),
                 Arguments.of(WeatherSource.ULTRA, NOW.plusHours(1), NOW.minusHours(6), 8.0, true));
     }
 

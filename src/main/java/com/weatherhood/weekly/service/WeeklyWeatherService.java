@@ -6,8 +6,6 @@ import static com.weatherhood.weekly.service.WeeklyForecastAssembler.FORECAST_DA
 import com.weatherhood.common.exception.ApplicationException;
 import com.weatherhood.common.exception.ErrorCode;
 import com.weatherhood.today.dto.RegionResponse;
-import com.weatherhood.today.dto.WeatherDatum;
-import com.weatherhood.today.dto.WeatherField;
 import com.weatherhood.today.entity.WeatherRegion;
 import com.weatherhood.today.repository.WeatherRegionRepository;
 import com.weatherhood.today.repository.WeatherStore;
@@ -89,21 +87,11 @@ public class WeeklyWeatherService {
 
     private List<Day> findStoredDays(WeatherRegion region, OffsetDateTime start, OffsetDateTime now) {
         var end = start.plusDays(FORECAST_DAYS);
-        var shortForecast = usableForecast(store.findWeeklyForecast(region.grid(), start, end), now);
+        var shortForecast = store.findWeeklyForecast(region.grid(), start, end).stream()
+                .filter(value -> composer.isUsable(value, now)).toList();
         var midForecast = store.findMidRangeForecast(region.midLandCode(), region.midTemperatureCode(),
                 start, end, now);
         return WeeklyForecastAssembler.composeWeeklyDays(start.toLocalDate(), shortForecast,
                 WeeklyForecastAssembler.composeMidRangeDays(midForecast));
-    }
-
-    private List<WeatherDatum> usableForecast(List<WeatherDatum> data, OffsetDateTime now) {
-        return data.stream().filter(value -> !value.issued().isAfter(now)).filter(value -> {
-            if (value.field() == WeatherField.MIN || value.field() == WeatherField.MAX) {
-                var oldest = value.target().toLocalDate().equals(now.toLocalDate())
-                        ? now.toLocalDate().atStartOfDay(KST).minusHours(1).toOffsetDateTime() : now.minusHours(12);
-                return !value.issued().isBefore(oldest);
-            }
-            return composer.isUsable(value, now);
-        }).toList();
     }
 }
