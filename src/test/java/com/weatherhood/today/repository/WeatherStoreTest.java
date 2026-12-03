@@ -126,7 +126,7 @@ class WeatherStoreTest {
     }
 
     @Test
-    void bindsMidRangeCodesAndFreshnessWindow() {
+    void bindsMidRangeCodesTargetWindowAndPublicationCutoff() {
         OffsetDateTime now = START.plusHours(12);
         var sky = new WeatherDatum(WeatherSource.MID_LAND, "11B00000", WeatherField.SKY, END, ISSUE, "cloudy");
         var query = weatherQuery(List.of(sky));
@@ -137,7 +137,6 @@ class WeatherStoreTest {
         verify(query).setParameter("temperatureCode", null);
         verify(query).setParameter("start", END);
         verify(query).setParameter("end", END.plusDays(1));
-        verify(query).setParameter("oldest", now.minusHours(24));
         verify(query).setParameter("now", now);
     }
 

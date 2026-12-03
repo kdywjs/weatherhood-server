@@ -120,7 +120,7 @@ public class WeatherStore {
      * @param temperatureCode 중기 기온 지점, 미매핑이면 null
      * @param start 한국 날짜 하한(포함)
      * @param end 한국 날짜 상한(제외)
-     * @param now 미래 발표 제외와 공급처의 최근 24시간 기준에 사용할 한국 시각
+     * @param now 미래 발표를 제외할 조회 시각
      * @return 해당 코드와 날짜의 유효한 중기 자료
      */
     @Transactional(readOnly = true)
@@ -133,11 +133,11 @@ public class WeatherStore {
                         from WeatherValue
                         where ((source = 'MID_LAND' and location = :landCode)
                             or (source = 'MID_TEMP' and location = :temperatureCode))
-                        and target >= :start and target < :end and issued > :oldest and issued <= :now
+                        and target >= :start and target < :end and issued <= :now
                         """, WeatherValue.class)
                 .setParameter("landCode", landCode).setParameter("temperatureCode", temperatureCode)
                 .setParameter("start", start).setParameter("end", end)
-                .setParameter("oldest", now.minusHours(24)).setParameter("now", now)
+                .setParameter("now", now)
                 .getResultList().stream().map(this::toWeatherDatum).toList();
     }
 

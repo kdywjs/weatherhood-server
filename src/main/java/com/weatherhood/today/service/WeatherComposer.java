@@ -17,6 +17,7 @@ import com.weatherhood.today.dto.WeatherSource;
 import com.weatherhood.today.entity.WeatherRegion;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,7 +57,7 @@ public class WeatherComposer {
             hours.put(String.format(Locale.ROOT, "%02d:00", hourIndex), hour.isEmpty() ? null : hour);
         }
         CurrentWeather current = new CurrentWeather(
-                (Double) findLatestObservedValue(data, WeatherField.TEMPERATURE, now),
+                findCurrentTemperature(data, now),
                 AirQuality.of((PollutantReading) findLatestObservedValue(data, WeatherField.PM10, now),
                         (PollutantReading) findLatestObservedValue(data, WeatherField.PM25, now)));
         DailyWeather daily = composeDailyWeather(data, date, now);
@@ -74,7 +75,7 @@ public class WeatherComposer {
     }
 
     /**
-     * 같은 지역의 자료에서 오늘 최저·최고 예보를 선택한다. 전날 23시 이후 발표 중 최신 유효값을 오늘 하루 유지하며 시간별 기온으로 대체하지 않는다.
+     * 같은 지역의 자료에서 오늘 최저·최고 예보를 선택한다. 해당 날짜의 최신 유효값을 오늘 하루 유지하며 시간별 기온으로 대체하지 않는다.
      *
      * @param data 지역 필터링을 마친 자료
      * @param date 제공 날짜
@@ -103,12 +104,9 @@ public class WeatherComposer {
             case SUN -> datum.target().toLocalDate().equals(now.toLocalDate());
             case MID_LAND, MID_TEMP -> false;
             case OBSERVATION, AIR -> !datum.target().isAfter(now);
-            case ULTRA, SHORT -> {
-                // 과거 슬롯은 그 시각의 유효성을 판단하고, 현재·미래 슬롯은 요청 시각을 사용한다.
-                OffsetDateTime referenceTime = datum.target().isBefore(now) ? datum.target() : now;
-                yield !datum.issued().isAfter(datum.target()) && !datum.issued()
-                        .isBefore(referenceTime.minusHours(datum.source() == WeatherSource.ULTRA ? 6 : 12));
-            }
+            case SHORT, ULTRA -> datum.field() == WeatherField.MIN || datum.field() == WeatherField.MAX
+                    ? !datum.issued().toLocalDate().isAfter(datum.target().toLocalDate())
+                    : !datum.issued().isAfter(datum.target());
         };
     }
 
@@ -121,23 +119,29 @@ public class WeatherComposer {
                 .map(WeatherDatum::value).findFirst().orElse(null);
     }
 
+    private Double findCurrentTemperature(List<WeatherDatum> data, OffsetDateTime now) {
+        Double observed = (Double) findLatestObservedValue(data, WeatherField.TEMPERATURE, now);
+        if (observed != null) {
+            return observed;
+        }
+        return (Double) findPreferredWeatherValue(data, WeatherField.TEMPERATURE, now.truncatedTo(ChronoUnit.HOURS),
+                now);
+    }
+
     private Object findLatestObservedValue(List<WeatherDatum> data, WeatherField field, OffsetDateTime now) {
         return data.stream().filter(datum -> datum.field() == field && (datum.source() == WeatherSource.OBSERVATION
                         || datum.source() == WeatherSource.AIR)
-                        && !datum.target().isAfter(now) && !datum.target().isBefore(now.minusHours(2)))
+                        && isUsable(datum, now) && !datum.target().isBefore(now.minusHours(2)))
                 .sorted(Comparator.comparing(WeatherDatum::target).reversed()).map(WeatherDatum::value).findFirst()
                 .orElse(null);
     }
 
     private Double findDailyForecastTemperature(List<WeatherDatum> data, WeatherField field, LocalDate date,
                                                 OffsetDateTime now) {
-        var oldest = date.isAfter(now.toLocalDate()) ? now.minusHours(12)
-                : date.atStartOfDay(WeatherSchedule.KST).minusHours(1).toOffsetDateTime();
         return data.stream()
                 .filter(datum -> datum.field() == field && datum.source() == WeatherSource.SHORT && datum.target()
                         .toLocalDate().equals(date)
-                        && datum.value() != null && !datum.issued().isAfter(now)
-                        && !datum.issued().isBefore(oldest))
+                        && isUsable(datum, now))
                 .sorted(Comparator.comparing(WeatherDatum::issued).reversed()).map(datum -> (Double) datum.value())
                 .findFirst().orElse(null);
     }

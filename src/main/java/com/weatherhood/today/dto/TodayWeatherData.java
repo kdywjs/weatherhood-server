@@ -12,7 +12,7 @@ import java.util.Map;
  * @param region   선택한 지역
  * @param date     한국 날짜
  * @param timezone 시간대 식별자
- * @param current  현재 관측 요약
+ * @param current  현재 날씨 요약
  * @param daily    하루 예보값
  * @param hourly   시간 키별 조합 결과
  */

@@ -55,7 +55,7 @@ public class TodayWeatherService {
      * 요청 진입 시점의 한국 날짜에 해당하는 날씨를 조회한다.
      *
      * @param regionId 조회할 내부 지역 ID
-     * @return 24시간 슬롯·현재 관측·하루 예보를 포함한 결과
+     * @return 24시간 슬롯·현재 요약·하루 예보를 포함한 결과
      * @throws ApplicationException 지역이 없거나 지원 대상이 아닌 경우 또는 유효한 날씨값이 전혀 없는 경우
      */
     public TodayWeatherData getTodayWeather(String regionId) {
