@@ -72,7 +72,7 @@ class TodayWeatherControllerTest {
 
     @Test
     void returnsWeatherForTheRequestedTimelineDate() {
-        var hourly = Map.of("13:00", new HourlyWeather(10.0, "clear", null, null, null, null, null, null));
+        var hourly = Map.of("13:00", new HourlyWeather(10.0, "clear", null, null, null, null, null, null, null));
         when(weather.getTimeline(REGION_ID, DATE)).thenReturn(
                 new TodayWeatherData(region, DATE, TIMEZONE, null, daily, hourly));
 

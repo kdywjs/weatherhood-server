@@ -23,6 +23,22 @@ class WeatherNormalizerTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     @ParameterizedTest
+    @CsvSource({"0,false", "0.2,true", "100,true", "0.1,", "101,", "-999,", "NaN,", "null,"})
+    void readsLightningOnlyFromValidUltraForecasts(String raw, Boolean expected) {
+        var items = mapper.readTree("""
+                [{"baseDate":"20261205","baseTime":"1430","fcstDate":"20261205","fcstTime":"1500",
+                  "category":"LGT","fcstValue":"%s"}]
+                """.formatted(raw));
+        var values = WeatherNormalizer.normalizeKmaItems(WeatherSource.ULTRA, "60,127", items);
+        if (expected == null) {
+            assertThat(values).isEmpty();
+        } else {
+            assertThat(values).extracting(WeatherDatum::value).containsExactly(expected);
+        }
+        assertThat(WeatherNormalizer.normalizeKmaItems(WeatherSource.SHORT, "60,127", items)).isEmpty();
+    }
+
+    @ParameterizedTest
     @CsvSource({"0,none", "1,rain", "2,rain_snow", "3,snow", "4,shower", "5,drizzle",
             "6,drizzle_snow_flurries", "7,snow_flurries"})
     void precipitationTypesPreserveMeaningAndRespectSource(int code, String expected) {

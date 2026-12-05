@@ -181,6 +181,7 @@ public class WeatherComposer {
                 (Double) findPreferredWeatherValue(data, WeatherField.HUMIDITY, targetTime, now),
                 (Double) findPreferredWeatherValue(data, WeatherField.PROBABILITY, targetTime, now),
                 AirQuality.of((PollutantReading) findPreferredWeatherValue(data, WeatherField.PM10, targetTime, now),
-                        (PollutantReading) findPreferredWeatherValue(data, WeatherField.PM25, targetTime, now)));
+                        (PollutantReading) findPreferredWeatherValue(data, WeatherField.PM25, targetTime, now)),
+                (Boolean) findPreferredWeatherValue(data, WeatherField.LIGHTNING, targetTime, now));
     }
 }

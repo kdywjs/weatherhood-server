@@ -162,6 +162,7 @@ public class WeatherStore {
     private WeatherDatum toWeatherDatum(WeatherValue value) {
         WeatherField field = WeatherField.valueOf(value.field());
         Class<?> type = switch (field) {
+            case LIGHTNING -> Boolean.class;
             case SKY, PRECIPITATION_TYPE -> String.class;
             case PM10, PM25 -> PollutantReading.class;
             case SUNRISE, SUNSET -> SunEvent.class;

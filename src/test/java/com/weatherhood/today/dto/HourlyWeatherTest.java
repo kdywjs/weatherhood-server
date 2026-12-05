@@ -15,7 +15,7 @@ class HourlyWeatherTest {
 
     @Test
     void treatsAnHourWithNoDataAsEmpty() {
-        assertThat(new HourlyWeather(null, null, null, null, null, null, null, null).isEmpty()).isTrue();
+        assertThat(new HourlyWeather(null, null, null, null, null, null, null, null, null).isEmpty()).isTrue();
     }
 
     @ParameterizedTest
@@ -40,13 +40,14 @@ class HourlyWeatherTest {
         var air = AirQuality.of(null, new PollutantReading(0.0, null, START, END));
 
         return Stream.of(
-                new HourlyWeather(0.0, null, null, null, null, null, null, null),
-                new HourlyWeather(null, "clear", null, null, null, null, null, null),
-                new HourlyWeather(null, null, "none", null, null, null, null, null),
-                new HourlyWeather(null, null, null, precipitation, null, null, null, null),
-                new HourlyWeather(null, null, null, null, 0.0, null, null, null),
-                new HourlyWeather(null, null, null, null, null, 0.0, null, null),
-                new HourlyWeather(null, null, null, null, null, null, 0.0, null),
-                new HourlyWeather(null, null, null, null, null, null, null, air));
+                new HourlyWeather(null, null, null, null, null, null, null, null, false),
+                new HourlyWeather(0.0, null, null, null, null, null, null, null, null),
+                new HourlyWeather(null, "clear", null, null, null, null, null, null, null),
+                new HourlyWeather(null, null, "none", null, null, null, null, null, null),
+                new HourlyWeather(null, null, null, precipitation, null, null, null, null, null),
+                new HourlyWeather(null, null, null, null, 0.0, null, null, null, null),
+                new HourlyWeather(null, null, null, null, null, 0.0, null, null, null),
+                new HourlyWeather(null, null, null, null, null, null, 0.0, null, null),
+                new HourlyWeather(null, null, null, null, null, null, null, air, null));
     }
 }

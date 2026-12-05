@@ -33,6 +33,8 @@ public enum WeatherField {
      * 강수 확률(%).
      */
     PROBABILITY,
+    /** 초단기예보의 낙뢰 예상 여부. */
+    LIGHTNING,
     /**
      * 하루 최저 기온(섭씨).
      */

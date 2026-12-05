@@ -213,7 +213,7 @@ public final class WeatherNormalizer {
     private static WeatherField resolveField(WeatherSource source, String category) {
         boolean supported = switch (source) {
             case OBSERVATION -> List.of("T1H", "PTY", "RN1", "WSD", "REH").contains(category);
-            case ULTRA -> List.of("T1H", "SKY", "PTY", "RN1", "WSD", "REH", "POP").contains(category);
+            case ULTRA -> List.of("T1H", "SKY", "PTY", "RN1", "WSD", "REH", "POP", "LGT").contains(category);
             case SHORT -> List.of("TMP", "SKY", "PTY", "PCP", "WSD", "REH", "POP", "TMN", "TMX")
                     .contains(category);
             case AIR, SUN, MID_LAND, MID_TEMP -> false;
@@ -228,6 +228,7 @@ public final class WeatherNormalizer {
             case "RN1", "PCP" -> WeatherField.PRECIPITATION_AMOUNT;
             case "WSD" -> WeatherField.WIND;
             case "REH" -> WeatherField.HUMIDITY;
+            case "LGT" -> WeatherField.LIGHTNING;
             case "POP" -> WeatherField.PROBABILITY;
             case "TMN" -> WeatherField.MIN;
             case "TMX" -> WeatherField.MAX;
@@ -250,6 +251,13 @@ public final class WeatherNormalizer {
         raw = raw.trim();
         return switch (field) {
             case TEMPERATURE, MIN, MAX -> parseNumberInRange(raw, -100, 70);
+            case LIGHTNING -> {
+                Double density = parseNumberInRange(raw, 0, 100);
+                if (density == null || (density > 0 && density < 0.2)) {
+                    yield null;
+                }
+                yield density > 0;
+            }
             case WIND -> parseNumberInRange(raw, 0, 150);
             case HUMIDITY, PROBABILITY -> parseNumberInRange(raw, 0, 100);
             case SKY -> switch (raw) {
