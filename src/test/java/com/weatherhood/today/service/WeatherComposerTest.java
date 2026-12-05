@@ -92,7 +92,7 @@ class WeatherComposerTest {
 
         var result = composer.composeTodayWeather(REGION, NOW.toLocalDate(), NOW, data);
 
-        assertThat(result.current().temperatureC()).isNull();
+        assertThat(result.current().temperatureC()).isEqualTo(4.0);
         assertThat(result.current().airQuality().pm10()).isEqualTo(pm10);
         assertThat(result.current().airQuality().pm25()).isEqualTo(pm25);
         assertThat(result.hourly().get("10:00").airQuality()).isEqualTo(result.current().airQuality());

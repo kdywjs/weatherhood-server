@@ -144,6 +144,7 @@ public class TodayWeatherService {
         OffsetDateTime start = date.atStartOfDay(KST).toOffsetDateTime();
         List<WeatherDatum> weatherData = new ArrayList<>(
                 weatherStore.findWeatherData(locations, start.minusHours(2), start.plusDays(1)));
+        weatherData.addAll(weatherStore.findPreviousObservations(region, start.minusHours(2), now));
         var cached = composer.composeTodayWeather(region, date, now, weatherData);
         if (timeline ? hasTimelineData(cached) : !WeatherComposer.hasNoWeatherData(cached)) {
             weatherCollector.refreshInBackground("today:" + region.id() + ":" + date,
@@ -154,6 +155,7 @@ public class TodayWeatherService {
         weatherData.clear();
         // Read once more to include another request's completed shared collection.
         weatherData.addAll(weatherStore.findWeatherData(locations, start.minusHours(2), start.plusDays(1)));
+        weatherData.addAll(weatherStore.findPreviousObservations(region, start.minusHours(2), now));
         weatherData.addAll(collectedData);
         return composer.composeTodayWeather(region, date, now, weatherData);
     }
