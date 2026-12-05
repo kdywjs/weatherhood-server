@@ -15,11 +15,12 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
  * @param windSpeedMps                    풍속(m/s), 없으면 null
  * @param humidityPercent                 상대습도(%), 없으면 null
  * @param precipitationProbabilityPercent 예보 강수확률(%), 없으면 null
+ * @param lightningExpected               낙뢰 예상 여부, 예보가 없으면 null
  * @param airQuality                      슬롯 종료 시각에 대응하는 대기질, 없으면 null
  */
 public record HourlyWeather(Double temperatureC, String sky, String precipitationType,
                             Precipitation precipitationAmount, Double windSpeedMps, Double humidityPercent,
-                            Double precipitationProbabilityPercent, AirQuality airQuality) {
+                            Double precipitationProbabilityPercent, AirQuality airQuality, Boolean lightningExpected) {
     /**
      * 이 시간 슬롯의 모든 날씨 항목이 누락됐는지 확인한다.
      *
@@ -29,6 +30,6 @@ public record HourlyWeather(Double temperatureC, String sky, String precipitatio
     public boolean isEmpty() {
         return temperatureC == null && sky == null && precipitationType == null && precipitationAmount == null
                 && windSpeedMps == null && humidityPercent == null && precipitationProbabilityPercent == null
-                && airQuality == null;
+                && airQuality == null && lightningExpected == null;
     }
 }
