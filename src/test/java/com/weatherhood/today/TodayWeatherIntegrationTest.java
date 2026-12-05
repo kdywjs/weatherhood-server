@@ -12,6 +12,7 @@ import com.weatherhood.common.response.ApiResponse;
 import com.weatherhood.today.client.WeatherNormalizer;
 import com.weatherhood.today.client.WeatherProvider;
 import com.weatherhood.today.dto.ExactPrecipitation;
+import com.weatherhood.today.dto.PollutantReading;
 import com.weatherhood.today.dto.PrecipitationRange;
 import com.weatherhood.today.dto.SunEvent;
 import com.weatherhood.today.dto.WeatherDatum;
@@ -86,7 +87,7 @@ class TodayWeatherIntegrationTest {
         regions.deleteAllById(
                 List.of("http-partial", "http-historical", "unsupported", "unmapped", "http-sun", "http-sun-partial",
                         "weekly-test", "metrics-test", "timeline-test", "timeout-test", "cache-test", "cache-failed",
-                        "forecast-fallback"));
+                        "forecast-fallback", "last-observation"));
     }
 
     HttpResponse<String> get(String query) throws Exception {
@@ -118,6 +119,29 @@ class TodayWeatherIntegrationTest {
         assertThat(data.at("/hourly/12:00/temperatureC")).isEqualTo(data.at("/current/temperatureC"));
         assertThat(data.at("/hourly/12:00/sky").asString()).isEqualTo("cloudy");
         assertThat(data.at("/hourly/13:00").isNull()).isTrue();
+    }
+
+    @Test
+    void returnsLastStoredMeasurementsWithOriginalAirPeriodAfterDayBoundary() throws Exception {
+        regions.save(new WeatherRegion("last-observation", "마지막 관측", true, 18, 49, "pm10-old", "pm25-old"));
+        var measured = now.minusDays(3).withMinute(0);
+        var pm10 = new PollutantReading(0.0, "good", measured.minusHours(1), measured);
+        store.saveWeatherData(List.of(
+                new WeatherDatum(WeatherSource.AIR, "pm10-old", WeatherField.PM10, measured, measured, pm10),
+                new WeatherDatum(WeatherSource.OBSERVATION, "18,49", WeatherField.TEMPERATURE, measured, measured, 4.5)),
+                measured);
+
+        var response = get("?regionId=last-observation");
+        assertThat(response.statusCode()).isEqualTo(200);
+        var data = json.readTree(response.body()).path("data");
+        assertThat(data.at("/current/temperatureC").asDouble()).isEqualTo(4.5);
+        var reading = data.at("/current/airQuality/pm10");
+        assertThat(reading.path("concentration").isNumber()).isTrue();
+        assertThat(reading.path("concentration").asDouble()).isZero();
+        assertThat(OffsetDateTime.parse(reading.path("periodEnd").asString()).toInstant())
+                .isEqualTo(measured.toInstant());
+        assertThat(data.at("/hourly/12:00").isNull()).isTrue();
+        assertThat(response.body()).doesNotContain("\"issued\"", "\"collected\"", "\"source\"");
     }
 
     @Test

@@ -58,8 +58,8 @@ public class WeatherComposer {
         }
         CurrentWeather current = new CurrentWeather(
                 findCurrentTemperature(data, now),
-                AirQuality.of((PollutantReading) findLatestObservedValue(data, WeatherField.PM10, now),
-                        (PollutantReading) findLatestObservedValue(data, WeatherField.PM25, now)));
+                AirQuality.of((PollutantReading) findLatestObservedValue(data, WeatherField.PM10, now, null),
+                        (PollutantReading) findLatestObservedValue(data, WeatherField.PM25, now, null)));
         DailyWeather daily = composeDailyWeather(data, date, now);
         return new TodayWeatherData(new RegionResponse(region.id(), region.name()), date, "Asia/Seoul", current, daily,
                 hours);
@@ -120,18 +120,20 @@ public class WeatherComposer {
     }
 
     private Double findCurrentTemperature(List<WeatherDatum> data, OffsetDateTime now) {
-        Double observed = (Double) findLatestObservedValue(data, WeatherField.TEMPERATURE, now);
+        Double observed = (Double) findLatestObservedValue(data, WeatherField.TEMPERATURE, now, now.minusHours(2));
         if (observed != null) {
             return observed;
         }
-        return (Double) findPreferredWeatherValue(data, WeatherField.TEMPERATURE, now.truncatedTo(ChronoUnit.HOURS),
-                now);
+        Double forecast = (Double) findPreferredWeatherValue(data, WeatherField.TEMPERATURE,
+                now.truncatedTo(ChronoUnit.HOURS), now);
+        return forecast != null ? forecast : (Double) findLatestObservedValue(data, WeatherField.TEMPERATURE, now, null);
     }
 
-    private Object findLatestObservedValue(List<WeatherDatum> data, WeatherField field, OffsetDateTime now) {
+    private Object findLatestObservedValue(List<WeatherDatum> data, WeatherField field, OffsetDateTime now,
+                                           OffsetDateTime earliest) {
         return data.stream().filter(datum -> datum.field() == field && (datum.source() == WeatherSource.OBSERVATION
                         || datum.source() == WeatherSource.AIR)
-                        && isUsable(datum, now) && !datum.target().isBefore(now.minusHours(2)))
+                        && isUsable(datum, now) && (earliest == null || !datum.target().isBefore(earliest)))
                 .sorted(Comparator.comparing(WeatherDatum::target).reversed()).map(WeatherDatum::value).findFirst()
                 .orElse(null);
     }

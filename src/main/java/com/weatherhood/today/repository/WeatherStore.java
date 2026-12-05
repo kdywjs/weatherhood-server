@@ -8,6 +8,7 @@ import com.weatherhood.today.dto.SunEvent;
 import com.weatherhood.today.dto.WeatherDatum;
 import com.weatherhood.today.dto.WeatherField;
 import com.weatherhood.today.dto.WeatherSource;
+import com.weatherhood.today.entity.WeatherRegion;
 import com.weatherhood.today.entity.WeatherValue;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
@@ -92,6 +93,34 @@ public class WeatherStore {
                         WeatherValue.class)
                 .setParameter("locations", locations).setParameter("start", start).setParameter("end", end)
                 .getResultList().stream().map(this::toWeatherDatum).toList();
+    }
+
+    /**
+     * 날짜 조회 범위보다 앞선 기온과 먼지 관측을 지역별 인덱스에서 각각 한 건까지 읽는다.
+     * 시간 슬롯에 복사하지 않고 현재 요약의 마지막 정상값으로만 사용한다.
+     *
+     * @param region 조회할 격자와 항목별 측정소
+     * @param before 기존 조회 범위의 시작(제외)
+     * @param now 조회 시각 이후 발표 제외
+     * @return 보관 중인 관측 중 각 항목의 마지막 값
+     */
+    @Transactional(readOnly = true)
+    public List<WeatherDatum> findPreviousObservations(WeatherRegion region, OffsetDateTime before, OffsetDateTime now) {
+        List<?> rows = entityManager.createNativeQuery("""
+                        select observation.* from (values
+                            ('OBSERVATION', cast(:grid as text), 'TEMPERATURE'),
+                            ('AIR', cast(:pm10 as text), 'PM10'), ('AIR', cast(:pm25 as text), 'PM25')
+                        ) as requested(source, location, field)
+                        cross join lateral (
+                            select v.* from weather_value v where v.source = requested.source
+                            and v.location = requested.location and v.field = requested.field
+                            and v.target < :before and v.issued <= :now order by v.target desc limit 1
+                        ) observation
+                        """, WeatherValue.class)
+                .setParameter("grid", region.grid()).setParameter("pm10", region.pm10Station())
+                .setParameter("pm25", region.pm25Station()).setParameter("before", before).setParameter("now", now)
+                .getResultList();
+        return rows.stream().map(WeatherValue.class::cast).map(this::toWeatherDatum).toList();
     }
 
     /**

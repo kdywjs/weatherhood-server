@@ -33,7 +33,7 @@ class WeatherPolicyTest {
         assertThat(response.hourly()).hasSize(24);
         assertThat(response.hourly().get("00:00").temperatureC()).isZero();
         assertThat(response.hourly().get("01:00")).isNull();
-        assertThat(response.current().temperatureC()).isNull();
+        assertThat(response.current().temperatureC()).isZero();
         assertThat(WeatherComposer.hasNoWeatherData(response)).isFalse();
     }
 
@@ -47,7 +47,7 @@ class WeatherPolicyTest {
     }
 
     @Test
-    void expiresOnlyCurrentObservationAfterTwoHours() {
+    void keepsLastObservationWhenCurrentHourForecastIsMissing() {
         var result = composer.composeTodayWeather(region, now.toLocalDate(), now,
                 List.of(d(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, 10, 10, 3),
                         d(WeatherSource.ULTRA, WeatherField.TEMPERATURE, 13, 6, 5),
@@ -58,7 +58,7 @@ class WeatherPolicyTest {
                 List.of(d(WeatherSource.OBSERVATION, WeatherField.TEMPERATURE, 10, 10, 3),
                         d(WeatherSource.ULTRA, WeatherField.TEMPERATURE, 13, 6, 5),
                         d(WeatherSource.SHORT, WeatherField.TEMPERATURE, 14, 0, 6)));
-        assertThat(expired.current().temperatureC()).isNull();
+        assertThat(expired.current().temperatureC()).isEqualTo(3);
         assertThat(expired.hourly().get("13:00").temperatureC()).isEqualTo(5);
         assertThat(expired.hourly().get("14:00").temperatureC()).isEqualTo(6);
         assertThat(expired.hourly().get("10:00").temperatureC()).isEqualTo(3);
