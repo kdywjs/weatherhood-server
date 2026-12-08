@@ -85,7 +85,15 @@ public class WeeklyWeatherService {
         return new WeeklyWeatherResponse(new RegionResponse(region.id(), region.name()), KST.getId(), days);
     }
 
-    private List<Day> findStoredDays(WeatherRegion region, OffsetDateTime start, OffsetDateTime now) {
+    /**
+     * 공급 호출 없이 유효한 저장 예보만 주간 조합 규칙으로 읽는다.
+     *
+     * @param region 대상 행정동
+     * @param start 한국 날짜 시작 시각
+     * @param now 예보 유효성 판정 시각
+     * @return 자료가 있는 날짜의 예보
+     */
+    public List<Day> findStoredDays(WeatherRegion region, OffsetDateTime start, OffsetDateTime now) {
         var end = start.plusDays(FORECAST_DAYS);
         var shortForecast = store.findWeeklyForecast(region.grid(), start, end).stream()
                 .filter(value -> composer.isUsable(value, now)).toList();
