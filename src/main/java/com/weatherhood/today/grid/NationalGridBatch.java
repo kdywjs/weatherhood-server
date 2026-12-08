@@ -41,7 +41,8 @@ class NationalGridBatch {
                       @Value("${weather.grid.daily-limit:0}") int batchLimit,
                       @Value("${weather.grid.request-reserve:0}") int reserve) {
         if (reserve < 1 || reserve >= kmaLimit || batchLimit < 1 || batchLimit > kmaLimit - reserve) {
-            throw new IllegalArgumentException("Configure a grid limit within the batch budget and a positive KMA request reserve");
+            throw new IllegalArgumentException(
+                    "Configure a grid limit within the batch budget and a positive KMA request reserve");
         }
         this.store = store;
         this.client = client;

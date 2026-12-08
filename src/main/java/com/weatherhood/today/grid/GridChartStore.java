@@ -210,7 +210,8 @@ class GridChartStore {
         jdbc.sql("""
                 update short_grid_worker set owner=null, available_at=case when :reason='AUTHENTICATION'
                     then 'infinity'::timestamptz
-                    when :reason='THROTTLED' then :next else :now end where id=1
+                    when :reason in ('THROTTLED','INVALID_RESPONSE','INTERRUPTED')
+                    then :next else :now end where id=1
                 """).param("reason", failure)
                 .param("next", nextCall).param("now", now).update();
     }

@@ -110,6 +110,15 @@ class GridChartStoreIntegrationTest {
     }
 
     @Test
+    void delaysOtherChartsWhenTheProviderReturnsAnInvalidFrame() {
+        var claim = store.claimNextChart(NIGHT, 410, 700).orElseThrow();
+        var retryAt = NIGHT.plusMinutes(5);
+        store.finishChart(claim, Map.of(), NIGHT, "INVALID_RESPONSE", retryAt);
+        assertThat(store.claimNextChart(retryAt.minusSeconds(1), 410, 700)).isEmpty();
+        assertThat(store.claimNextChart(retryAt, 410, 700)).isPresent();
+    }
+
+    @Test
     void authenticationDenialStopsOnlyTheBatchUntilCleared() {
         var claim = store.claimNextChart(NIGHT, 10, 500).orElseThrow();
         store.finishChart(claim, Map.of(), NIGHT, "AUTHENTICATION", NIGHT.plusDays(1));
