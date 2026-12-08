@@ -46,12 +46,19 @@ services:
       AIRKOREA_SERVICE_KEY: ${AIRKOREA_SERVICE_KEY:?Required}
       KASI_SERVICE_KEY: ${KASI_SERVICE_KEY:?Required}
       KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:?Required}
+      WEATHER_PUSH_KEY_STORE: /run/secrets/weather-push.p12
       APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:?Required}
       APPLE_TEAM_ID: ${APPLE_TEAM_ID:?Required}
       APPLE_KEY_ID: ${APPLE_KEY_ID:?Required}
       APPLE_PRIVATE_KEY_PATH: /run/secrets/apple-signin.p8
       AUTH_TOKEN_ENCRYPTION_KEY: ${AUTH_TOKEN_ENCRYPTION_KEY:?Required}
     volumes:
+      - type: bind
+        source: /opt/weatherhood-dev/secrets/weather-push/provider.p12
+        target: /run/secrets/weather-push.p12
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: /opt/weatherhood-dev/secrets/apple-signin.p8
         target: /run/secrets/apple-signin.p8
