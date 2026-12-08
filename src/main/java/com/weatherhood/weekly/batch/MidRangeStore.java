@@ -7,6 +7,7 @@ import com.weatherhood.today.repository.WeatherStore;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** Coordinates mid-range collection leases across request and batch workers. */
 @Repository
 public class MidRangeStore {
+    @Value("${weather.grid.total-daily-limit:270}")
+    private int shortLimit = 270;
     private final JdbcClient jdbc;
     private final WeatherStore weather;
 
@@ -93,7 +96,7 @@ public class MidRangeStore {
             return Optional.empty();
         }
         boolean reserved = batch
-                ? weather.tryReserveKmaBatchCall(now.toLocalDate(), totalLimit, batchLimit, 270, false)
+                ? weather.tryReserveKmaBatchCall(now.toLocalDate(), totalLimit, batchLimit, shortLimit, false)
                 : weather.tryReserveProviderCall("kma", now.toLocalDate(), totalLimit);
         if (!reserved) {
             return Optional.empty();

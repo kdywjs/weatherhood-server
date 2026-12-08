@@ -19,6 +19,20 @@ import tools.jackson.databind.json.JsonMapper;
 /** 전국 단기 격자 작업 선점·호출 예약·항목별 최신값을 PostgreSQL 트랜잭션으로 관리한다. */
 @Repository
 class GridChartStore {
+    private static final String PLANNED_CHARTS = """
+            with releases as (
+                select cast(:today as timestamptz) + make_interval(hours => hour) as issued
+                from (values (-22), (-16), (-10), (-7), (-1), (2), (8), (14), (17), (23)) schedule(hour)
+            ), plan as (
+                select issued, issued + make_interval(hours => offset_hour) as target, field
+                from releases cross join generate_series(1,24) hours(offset_hour)
+                cross join (values ('TMP'), ('SKY'), ('PTY')) vars(field)
+                where issued + make_interval(hours => offset_hour) >= :today
+            )
+            """;
+    @Value("${weather.grid.total-daily-limit:270}")
+    private int shortLimit = 270;
+
     private final JdbcClient jdbc;
     private final WeatherStore weather;
     private final JsonMapper mapper;
@@ -57,7 +71,7 @@ class GridChartStore {
         int todayCalls = (Integer) slot.get()[1];
         int shortCalls = jdbc.sql("select short_calls from kma_batch_quota where request_date=:date")
                 .param("date", now.toLocalDate()).query(Integer.class).optional().orElse(0);
-        // 주간 최초 수집 87면을 상한으로 두어 오늘 135면과 최대 48회 복구 여유를 남긴다.
+        // 주간 최초 수집 상한은 87면이다. 단기 24시간 갱신과 복구에 쓸 예산을 보호한다.
         if (shortCalls - todayCalls >= 87) {
             return Optional.empty();
         }
@@ -96,25 +110,16 @@ class GridChartStore {
                 values (:issued,:target,:field,1,:retry,'RUNNING')
                 on conflict (issued,target,field) do update set attempts=short_grid_chart.attempts+1,
                     next_attempt=excluded.next_attempt, outcome='RUNNING'
-                """, chart.get()).param("retry", now.plusMinutes(5)).update();
+                """, chart.get()).param("retry", now.plusMinutes(2).plusSeconds(5)).update();
         return Optional.of(new Claim(chart.get(), owner, now));
     }
 
     private int countPendingTodayCharts(OffsetDateTime now) {
         var today = now.toLocalDate().atStartOfDay(KST).toOffsetDateTime();
-        return jdbc.sql("""
-                select count(*) from (
-                    select day_start + make_interval(hours => h) as issued,
-                           day_start + make_interval(hours => t) as target, field
-                    from (values (cast(:today as timestamptz)), (cast(:tomorrow as timestamptz))) days(day_start)
-                    cross join (values (-1), (8), (17)) releases(h)
-                    cross join generate_series(0,23) t
-                    cross join (values ('TMP'), ('SKY'), ('PTY')) vars(field)
-                    where t > h
-                ) plan left join short_grid_chart c using (issued,target,field)
-                where issued < :tomorrow and c.attempts is null
-                  and least(target, cast(:now as timestamptz)) <= issued + interval '12 hours'
-                """).param("today", today).param("tomorrow", today.plusDays(1)).param("now", now)
+        return jdbc.sql(PLANNED_CHARTS + """
+                select count(*) from plan left join short_grid_chart c using (issued,target,field)
+                where issued >= :today and c.attempts is null
+                """).param("today", today)
                 .query(Integer.class).single();
     }
 
@@ -135,29 +140,24 @@ class GridChartStore {
             jdbc.sql("update short_grid_chart set outcome='LEASE_EXPIRED' where outcome='RUNNING'").update();
             jdbc.sql("update short_grid_worker set owner=null where id=1").update();
         }
-        var chart = jdbc.sql("""
-                select issued, target, field from (
-                    select day_start + make_interval(hours => h) as issued,
-                           day_start + make_interval(hours => t) as target, field
-                    from (values (cast(:today as timestamptz)), (cast(:tomorrow as timestamptz))) days(day_start)
-                    cross join (values (-1), (8), (17)) releases(h)
-                    cross join generate_series(0,23) t
-                    cross join (values ('TMP'), ('SKY'), ('PTY')) vars(field)
-                    where t > h
-                ) plan left join short_grid_chart c using (issued,target,field)
+        var chart = jdbc.sql(PLANNED_CHARTS + """
+                select issued, target, field from plan left join short_grid_chart c using (issued,target,field)
                 where exists (select 1 from weather_region where supported and nx is not null and ny is not null)
-                  and issued <= :available and least(target, cast(:now as timestamptz)) <= issued + interval '12 hours'
+                  and issued <= :available
                   and (c.attempts is null or
-                    (c.outcome <> 'COMPLETE' and c.attempts < 2 and c.next_attempt <= :now))
-                order by issued desc, coalesce(c.attempts,0), target, field limit 1
+                    (c.outcome <> 'COMPLETE' and c.attempts < 3 and c.next_attempt <= :now))
+                  and not exists (
+                      select 1 from short_grid_chart newer where newer.target=plan.target
+                        and newer.field=plan.field and newer.issued>plan.issued and newer.outcome='COMPLETE'
+                  )
+                order by issued desc, target, field limit 1
                 """).param("today", now.toLocalDate().atStartOfDay(KST).toOffsetDateTime())
-                .param("tomorrow", now.toLocalDate().plusDays(1).atStartOfDay(KST).toOffsetDateTime())
                 .param("available", now.minusMinutes(12)).param("now", now)
                 .query((rs, row) -> new GridChart(rs.getObject(1, OffsetDateTime.class).atZoneSameInstant(KST)
                         .toOffsetDateTime(), rs.getObject(2, OffsetDateTime.class).atZoneSameInstant(KST)
                         .toOffsetDateTime(), GridChart.Element.valueOf(rs.getString(3)))).optional();
         if (chart.isEmpty() || !weather.tryReserveKmaBatchCall(now.toLocalDate(), kmaDailyLimit, sharedCeiling,
-                270, true)) {
+                shortLimit, true)) {
             return Optional.empty();
         }
         UUID owner = UUID.randomUUID();
@@ -171,7 +171,7 @@ class GridChartStore {
                 values (:issued,:target,:field,1,:retry,'RUNNING')
                 on conflict (issued,target,field) do update set attempts=short_grid_chart.attempts+1,
                     next_attempt=excluded.next_attempt, outcome='RUNNING'
-                """, chart.get()).param("retry", now.plusMinutes(5)).update();
+                """, chart.get()).param("retry", now.plusMinutes(2).plusSeconds(5)).update();
         return Optional.of(new Claim(chart.get(), owner, now));
     }
 
@@ -206,12 +206,13 @@ class GridChartStore {
                         and v.source='SHORT' and v.target=:target and v.issued >= :issued and v.issued < v.target
                 ) counts where issued=:issued and target=:target and field=:field
                 """, chart).param("storedField", chart.element().field.name()).param("reason", failure)
-                .param("retry", now.plusMinutes(5)).update();
+                .param("retry", nextCall).update();
         jdbc.sql("""
                 update short_grid_worker set owner=null, available_at=case when :reason='AUTHENTICATION'
-                    then 'infinity'::timestamptz else :next end where id=1
+                    then 'infinity'::timestamptz
+                    when :reason='THROTTLED' then :next else :now end where id=1
                 """).param("reason", failure)
-                .param("next", nextCall).update();
+                .param("next", nextCall).param("now", now).update();
     }
 
     /** 지역 원본에서 현재 지원하는 고유 격자만 읽는다. */

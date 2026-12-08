@@ -262,8 +262,8 @@ public class WeatherStore {
     @Transactional
     public boolean tryReserveKmaBatchCall(LocalDate date, int totalLimit, int batchLimit, int shortLimit,
                                           boolean shortForecast) {
-        batchLimit = Math.min(batchLimit, Math.max(0, totalLimit - 500));
-        shortLimit = Math.min(shortLimit, 270);
+        batchLimit = Math.min(batchLimit, totalLimit);
+        shortLimit = Math.min(shortLimit, batchLimit);
         lockKmaQuota(date);
         entityManager.createNativeQuery("""
                 insert into kma_batch_quota(request_date) values(:date) on conflict do nothing

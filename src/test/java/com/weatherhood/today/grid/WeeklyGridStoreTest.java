@@ -46,7 +46,7 @@ class WeeklyGridStoreTest {
             if (sql.contains("select issued,target,field,attempts")) {
                 return charts;
             }
-            if (sql.contains("select count(*) from (")) {
+            if (sql.contains("select count(*) from plan")) {
                 return pending;
             }
             if (sql.contains("select distinct nx,ny")) {

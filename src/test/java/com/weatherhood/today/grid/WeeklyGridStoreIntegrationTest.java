@@ -38,7 +38,7 @@ class WeeklyGridStoreIntegrationTest {
 
     @Test
     void collectsTodaysMissedMinimumFirstAndReusesCompletedChart() {
-        var claim = store.claimNextWeeklyChart(MORNING, 1000, 500, 270).orElseThrow();
+        var claim = store.claimNextWeeklyChart(MORNING, 1000, 700, 500).orElseThrow();
         assertThat(claim.chart()).isEqualTo(new GridChart(MORNING.minusHours(9).minusMinutes(12),
                 MORNING.toLocalDate().atTime(6, 0).atOffset(MORNING.getOffset()), GridChart.Element.TMN));
         var values = store.findMappedCells().stream()
@@ -47,7 +47,7 @@ class WeeklyGridStoreIntegrationTest {
         assertThat(weather.findWeeklyForecast("61,125", MORNING.toLocalDate().atStartOfDay()
                 .atOffset(MORNING.getOffset()), MORNING.plusDays(1)))
                 .anyMatch(value -> value.field() == WeatherField.MIN && value.value().equals(1.0));
-        var next = store.claimNextWeeklyChart(MORNING.plusSeconds(2), 1000, 500, 270).orElseThrow();
+        var next = store.claimNextWeeklyChart(MORNING.plusSeconds(2), 1000, 700, 500).orElseThrow();
         assertThat(next.chart()).isNotEqualTo(claim.chart());
         assertThat(next.chart().element()).isEqualTo(GridChart.Element.POP);
         var probabilities = store.findMappedCells().stream()
@@ -67,7 +67,7 @@ class WeeklyGridStoreIntegrationTest {
     void preservesTheRemainingTodayAllocationWithinTheSharedShortLimit() {
         jdbc.sql("insert into kma_batch_quota(request_date,batch_calls,short_calls) values(:date,87,87)")
                 .param("date", MORNING.toLocalDate()).update();
-        assertThat(store.claimNextWeeklyChart(MORNING, 1000, 500, 270)).isEmpty();
+        assertThat(store.claimNextWeeklyChart(MORNING, 1000, 700, 500)).isEmpty();
         assertThat(jdbc.sql("select count(*) from weather_request_quota where calls>0")
                 .query(Integer.class).single()).isZero();
     }
@@ -78,22 +78,21 @@ class WeeklyGridStoreIntegrationTest {
         var start = afternoon.toLocalDate().atStartOfDay().atOffset(afternoon.getOffset());
         jdbc.sql("""
                 insert into short_grid_chart(issued,target,field,attempts,next_attempt,outcome)
-                select :start + interval '8 hours', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
-                from generate_series(9,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
-                union all
-                select :start - interval '1 hour', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
-                from generate_series(0,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
+                select issued, issued + make_interval(hours => h), field, 1, :start, 'COMPLETE'
+                from (values (2), (8)) releases(hour)
+                cross join lateral (select :start + make_interval(hours => hour) as issued) r
+                cross join generate_series(1,24) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
                 """).param("start", start).update();
-        jdbc.sql("update short_grid_worker set call_date=:date, calls=110 where id=1")
+        jdbc.sql("update short_grid_worker set call_date=:date, calls=213 where id=1")
                 .param("date", start.toLocalDate()).update();
-        jdbc.sql("insert into kma_batch_quota(request_date,batch_calls,short_calls) values(:date,132,132)")
+        jdbc.sql("insert into kma_batch_quota(request_date,batch_calls,short_calls) values(:date,236,236)")
                 .param("date", start.toLocalDate()).update();
 
-        // 17시 18면과 23시 72면 및 복구 48회를 남기면 132번째 단기 예약 뒤 여유가 없다.
-        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 500, 270)).isEmpty();
-        jdbc.sql("update kma_batch_quota set batch_calls=131, short_calls=131 where request_date=:date")
+        // 남은 3회분 216면과 복구 48회를 남기면 단기 한도 500회를 채운다.
+        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 700, 500)).isEmpty();
+        jdbc.sql("update kma_batch_quota set batch_calls=235, short_calls=235 where request_date=:date")
                 .param("date", start.toLocalDate()).update();
-        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 500, 270)).isPresent();
+        assertThat(store.claimNextWeeklyChart(afternoon, 1000, 700, 500)).isPresent();
     }
 
     @Test
@@ -102,7 +101,7 @@ class WeeklyGridStoreIntegrationTest {
                 .param("date", MORNING.toLocalDate().minusDays(1)).update();
         jdbc.sql("update short_grid_worker set call_date=:date, calls=20 where id=1")
                 .param("date", MORNING.toLocalDate().minusDays(1)).update();
-        assertThat(store.claimNextWeeklyChart(MORNING, 1000, 500, 270)).isPresent();
+        assertThat(store.claimNextWeeklyChart(MORNING, 1000, 700, 500)).isPresent();
         assertThat(jdbc.sql("select short_calls from kma_batch_quota where request_date=:date")
                 .param("date", MORNING.toLocalDate()).query(Integer.class).single()).isOne();
     }
@@ -110,12 +109,12 @@ class WeeklyGridStoreIntegrationTest {
     @Test
     void doesNotReclaimTheSameChartInTheFirstTwelveMinutesAfterMidnight() {
         var midnight = OffsetDateTime.parse("2026-12-02T00:05:00+09:00");
-        var first = store.claimNextWeeklyChart(midnight, 1000, 500, 270).orElseThrow();
+        var first = store.claimNextWeeklyChart(midnight, 1000, 700, 500).orElseThrow();
         assertThat(first.chart().target().toLocalDate()).isEqualTo(midnight.toLocalDate());
         var values = store.findMappedCells().stream()
                 .collect(Collectors.toMap(GridChartStore.Cell::location, cell -> (Object) 1.0));
         store.finishChart(first, values, midnight.plusSeconds(1), "", midnight.plusSeconds(1));
-        var second = store.claimNextWeeklyChart(midnight.plusSeconds(2), 1000, 500, 270).orElseThrow();
+        var second = store.claimNextWeeklyChart(midnight.plusSeconds(2), 1000, 700, 500).orElseThrow();
         assertThat(second.chart()).isNotEqualTo(first.chart());
         assertThat(second.chart().target().toLocalDate()).isEqualTo(midnight.toLocalDate());
     }
