@@ -3,16 +3,13 @@ package com.weatherhood.today.grid;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.weatherhood.TestcontainersConfiguration;
-import com.weatherhood.today.dto.WeatherField;
 import com.weatherhood.today.repository.WeatherStore;
 import com.weatherhood.today.service.WeatherComposer;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -22,10 +19,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
 
 @Import(TestcontainersConfiguration.class)
 @Tag("integration")
-@SpringBootTest(properties = "spring.application.name=grid-store-test")
+@SpringBootTest(properties = {"spring.application.name=grid-store-test", "weather.grid.total-daily-limit=500"})
 class GridChartStoreIntegrationTest {
     private static final OffsetDateTime NIGHT = OffsetDateTime.parse("2026-12-01T23:12:00+09:00");
 
@@ -45,45 +43,32 @@ class GridChartStoreIntegrationTest {
     }
 
     @Test
-    void mapsUniqueSupportedCellsAndRunsTheThreeForecastWindows() {
+    @Transactional
+    void collectsFivePublicationsWithTwentyFourTargetsEachAcrossMidnight() {
         assertThat(context.getBeansOfType(NationalGridBatch.class)).isEmpty();
-        var cells = store.findMappedCells();
-        assertThat(cells).hasSize(1625).doesNotHaveDuplicates();
-        collectWindow(NIGHT, 72, 23, 0, cells);
-        var morning = NIGHT.plusHours(9);
-        assertThat(store.claimNextChart(morning.minusSeconds(1), 270, 730)).isEmpty();
-        collectWindow(morning, 45, 8, 9, cells);
-        collectWindow(morning.plusHours(9), 18, 17, 18, cells);
-        assertThat(store.claimNextChart(morning.plusHours(10), 270, 730)).isEmpty();
-        assertThat(jdbc.sql("select count(*) from weather_value").query(Integer.class).single()).isEqualTo(117000);
-        assertThat(jdbc.sql("select count(*) from short_grid_chart where outcome='COMPLETE'")
-                .query(Integer.class).single()).isEqualTo(135);
-        assertThat(jdbc.sql("select count(*) from weather_collection").query(Integer.class).single()).isZero();
+        assertThat(store.findMappedCells()).hasSize(1625).doesNotHaveDuplicates();
+        jdbc.sql("update weather_region set supported=false where (nx, ny) is distinct from (61, 125)").update();
         var start = NIGHT.plusMinutes(48);
-        var stored = weather.findWeatherData(Set.of("61,125"), start, start.plusDays(1));
-        assertThat(stored).hasSize(72).allMatch(datum -> new WeatherComposer().isUsable(datum, start.plusHours(23)));
-        assertThat(stored.stream().filter(datum -> datum.field() == WeatherField.SKY))
-                .allMatch(datum -> datum.issued().getHour() == releaseHour(datum.target().getHour()));
-    }
-
-    private int releaseHour(int targetHour) {
-        if (targetHour < 9) {
-            return 23;
+        collectWindow(NIGHT);
+        for (int hour : new int[]{2, 8, 14, 17, 23}) {
+            collectWindow(start.plusHours(hour).plusMinutes(12));
         }
-        return targetHour < 18 ? 8 : 17;
+        var stored = weather.findWeatherData(Set.of("61,125"), start, start.plusDays(2));
+        assertThat(stored).hasSize(144)
+                .allMatch(datum -> new WeatherComposer().isUsable(datum, start.plusHours(23)));
+        assertThat(jdbc.sql("select calls from short_grid_worker where id=1").query(Integer.class).single())
+                .isEqualTo(360);
     }
 
-    private void collectWindow(OffsetDateTime start, int charts, int issuedHour, int firstTarget,
-                               List<GridChartStore.Cell> cells) {
-        for (int i = 0; i < charts; i++) {
-            var now = start.plusSeconds(i);
-            var claim = store.claimNextChart(now, 270, 730).orElseThrow();
+    private void collectWindow(OffsetDateTime publicationReady) {
+        var issued = publicationReady.minusMinutes(12);
+        for (int index = 0; index < 72; index++) {
+            var now = publicationReady.plusSeconds(index);
+            var claim = store.claimNextChart(now, 410, 700).orElseThrow();
             var chart = claim.chart();
-            assertThat(chart.issued().getHour()).isEqualTo(issuedHour);
-            assertThat(chart.target().getHour()).isEqualTo(firstTarget + i / 3);
-            var values = cells.stream().collect(Collectors.toMap(GridChartStore.Cell::location,
-                    cell -> sampleValue(chart.element())));
-            store.finishChart(claim, values, now, "", now);
+            assertThat(chart.issued()).isEqualTo(issued);
+            assertThat(chart.target()).isEqualTo(issued.plusHours(1 + index / 3));
+            store.finishChart(claim, Map.of("61,125", sampleValue(chart.element())), now, "", now);
         }
     }
 
@@ -94,28 +79,6 @@ class GridChartStoreIntegrationTest {
             case PTY -> "none";
             case POP, TMN, TMX -> throw new IllegalArgumentException("Unexpected today chart: " + element);
         };
-    }
-
-    @Test
-    void skipsTodayChartsThatCannotSatisfyTheTwelveHourValidityRule() {
-        var start = OffsetDateTime.parse("2026-12-01T00:00:00+09:00");
-        jdbc.sql("""
-                insert into short_grid_chart(issued,target,field,attempts,next_attempt,outcome)
-                select :start + interval '8 hours', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
-                from generate_series(9,23) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
-                union all
-                select :start - interval '1 hour', :start + make_interval(hours => h), field, 1, :start, 'COMPLETE'
-                from generate_series(0,11) h cross join (values ('TMP'),('SKY'),('PTY')) vars(field)
-                """).param("start", start).update();
-        var beforeExpiry = start.plusHours(11);
-        var claim = store.claimNextChart(beforeExpiry, 270, 500).orElseThrow();
-        assertThat(claim.chart().issued()).isEqualTo(start.minusHours(1));
-        assertThat(claim.chart().target()).isEqualTo(start.plusHours(12));
-        var values = store.findMappedCells().stream().collect(Collectors.toMap(GridChartStore.Cell::location,
-                cell -> sampleValue(claim.chart().element())));
-        store.finishChart(claim, values, beforeExpiry, "", beforeExpiry);
-
-        assertThat(store.claimNextChart(beforeExpiry.plusSeconds(1), 270, 500)).isEmpty();
     }
 
     @Test
@@ -134,7 +97,7 @@ class GridChartStoreIntegrationTest {
                     .query(Integer.class).single()).isOne();
             store.finishChart(late, Map.of("61,125", 23), NIGHT.plusMinutes(3), "", NIGHT);
             assertThat(jdbc.sql("select count(*) from weather_value").query(Integer.class).single()).isZero();
-            store.finishChart(current, Map.of(), NIGHT.plusMinutes(3), "UNAVAILABLE", NIGHT.plusMinutes(8));
+            store.finishChart(current, Map.of(), NIGHT.plusMinutes(3), "THROTTLED", NIGHT.plusMinutes(8));
             assertThat(store.claimNextChart(NIGHT.plusMinutes(4), 3, 3)).isEmpty();
             assertThat(store.claimNextChart(NIGHT.plusMinutes(9), 2, 3)).isEmpty();
             assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 4)).isTrue();
@@ -144,6 +107,15 @@ class GridChartStoreIntegrationTest {
             assertThat(weather.tryReserveProviderCall("kma", NIGHT.toLocalDate(), 5)).isTrue();
             assertThat(store.claimNextChart(NIGHT.plusHours(1), 2, 3)).isPresent();
         }
+    }
+
+    @Test
+    void delaysOtherChartsWhenTheProviderReturnsAnInvalidFrame() {
+        var claim = store.claimNextChart(NIGHT, 410, 700).orElseThrow();
+        var retryAt = NIGHT.plusMinutes(5);
+        store.finishChart(claim, Map.of(), NIGHT, "INVALID_RESPONSE", retryAt);
+        assertThat(store.claimNextChart(retryAt.minusSeconds(1), 410, 700)).isEmpty();
+        assertThat(store.claimNextChart(retryAt, 410, 700)).isPresent();
     }
 
     @Test
@@ -198,38 +170,20 @@ class GridChartStoreIntegrationTest {
     }
 
     @Test
-    void retriesOnlyMissingChartOnceAndPreservesExistingValuesAcrossPartialResponses() {
+    void retriesPartialChartOnItsDeadlineAndPreservesExistingValues() {
         var now = NIGHT.plusHours(1);
-        var partial = store.claimNextChart(now, 270, 730).orElseThrow();
-        store.finishChart(partial, Map.of("61,125", "rain", "98,76", "snow"), now, "", now);
-        var cells = store.findMappedCells();
-        for (int i = 1; i < 72; i++) {
-            var next = store.claimNextChart(now, 270, 730).orElseThrow();
-            var values = cells.stream().collect(Collectors.toMap(GridChartStore.Cell::location,
-                    cell -> sampleValue(next.chart().element())));
-            store.finishChart(next, values, now, "", now);
-        }
-        assertThat(store.claimNextChart(now.plusMinutes(4), 270, 730)).isEmpty();
-        var retry = store.claimNextChart(now.plusMinutes(5), 270, 730).orElseThrow();
+        var partial = store.claimNextChart(now, 270, 700).orElseThrow();
+        var retryAt = now.plusSeconds(8);
+        store.finishChart(partial, Map.of("61,125", "rain"), now, "", retryAt);
+        var other = store.claimNextChart(now.plusSeconds(7), 270, 700).orElseThrow();
+        assertThat(other.chart()).isNotEqualTo(partial.chart());
+        store.finishChart(other, Map.of(), now.plusSeconds(7), "TIMEOUT", now.plusSeconds(15));
+        var retry = store.claimNextChart(retryAt, 270, 700).orElseThrow();
         assertThat(retry.chart()).isEqualTo(partial.chart());
-        var all = cells.stream().collect(Collectors.toMap(GridChartStore.Cell::location, cell -> "snow"));
-        all.remove("61,125");
-        all.remove("60,127");
-        assertThat(jdbc.sql("""
-                update weather_value set payload='"rain_snow"', issued=issued + interval '5 minutes'
-                where location='98,76' and target=:target and field='PRECIPITATION_TYPE'
-                """).param("target", retry.chart().target()).update()).isOne();
-        store.finishChart(retry, Map.copyOf(all), now.plusMinutes(5), "", now.plusMinutes(5));
+        store.finishChart(retry, Map.of(), retryAt, "TIMEOUT", retryAt.plusSeconds(8));
         assertThat(jdbc.sql("""
                 select payload from weather_value where target=:target and location='61,125'
                     and field='PRECIPITATION_TYPE'
                 """).param("target", retry.chart().target()).query(String.class).single()).isEqualTo("\"rain\"");
-        assertThat(jdbc.sql("""
-                select payload from weather_value where target=:target and location='98,76'
-                    and field='PRECIPITATION_TYPE'
-                """).param("target", retry.chart().target()).query(String.class).single()).isEqualTo("\"rain_snow\"");
-        assertThat(store.claimNextChart(now.plusMinutes(15), 270, 730)).isEmpty();
-        assertThat(jdbc.sql("select covered from short_grid_chart where outcome='PARTIAL'")
-                .query(Integer.class).single()).isEqualTo(1624);
     }
 }

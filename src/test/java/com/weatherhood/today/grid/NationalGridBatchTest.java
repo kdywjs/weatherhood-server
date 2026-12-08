@@ -28,7 +28,7 @@ class NationalGridBatchTest {
     void requiresExplicitBudgetAndRequestHeadroom() {
         assertThatThrownBy(() -> new NationalGridBatch(store, client, collector, clock, 10, 1, 10))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new NationalGridBatch(store, client, collector, clock, 1000, 271, 500))
+        assertThatThrownBy(() -> new NationalGridBatch(store, client, collector, clock, 1000, 501, 500))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -56,11 +56,23 @@ class NationalGridBatchTest {
         batch.startWorker();
         batch.stopWorker();
         batch.pollCharts();
-        verify(store).finishChart(claim, payloads, NOW, "", NOW.plusSeconds(5));
+        verify(store).finishChart(claim, payloads, NOW, "", NOW.plusSeconds(8));
         batch.pollCharts();
         verify(store).finishChart(claim, Map.of(), NOW, "AUTHENTICATION", NOW.plusDays(1));
         when(store.findMappedCells()).thenThrow(new IllegalStateException());
         batch.pollCharts();
+    }
+
+    @Test
+    void respectsProviderBackoffWhileRecordingThrottling() {
+        var chart = new GridChart(NOW.minusMinutes(12), NOW.plusMinutes(48), GridChart.Element.TMP);
+        var claim = new GridChartStore.Claim(chart, UUID.randomUUID(), NOW);
+        when(store.claimNextChart(NOW, 410, 700)).thenReturn(Optional.of(claim));
+        when(store.findMappedCells()).thenReturn(List.of());
+        when(client.fetchChart(chart, List.of())).thenThrow(
+                new WeatherProviderException(WeatherProviderException.Reason.UNAVAILABLE, true, 300));
+        new NationalGridBatch(store, client, collector, clock, 1000, 410, 300).pollCharts();
+        verify(store).finishChart(claim, Map.of(), NOW, "THROTTLED", NOW.plusMinutes(5));
     }
 
     @Test
@@ -75,6 +87,6 @@ class NationalGridBatchTest {
         ReflectionTestUtils.setField(batch, "weeklyEnabled", true);
         batch.pollCharts();
         verify(store).claimNextWeeklyChart(NOW, 1000, 500, 270);
-        verify(store).finishChart(claim, Map.of(), NOW, "NO_DATA", NOW.plusSeconds(5));
+        verify(store).finishChart(claim, Map.of(), NOW, "NO_DATA", NOW.plusSeconds(8));
     }
 }

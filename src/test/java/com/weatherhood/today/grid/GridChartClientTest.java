@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.weatherhood.today.client.StubWeatherHttp;
 import com.weatherhood.today.exception.WeatherProviderException;
 import java.io.IOException;
+import java.net.http.HttpTimeoutException;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -30,7 +31,9 @@ class GridChartClientTest {
         http.respond(200, String.join(",", tokens) + ",\n", Map.of());
         assertThat(client.fetchChart(chart(GridChart.Element.TMP), cells))
                 .containsExactlyInAnyOrderEntriesOf(Map.of("1,1", -3.5, "61,125", 0.0, "149,253", 1.5));
-        assertThat(http.sentRequest().uri().getRawQuery())
+        var request = http.sentRequest();
+        assertThat(request.timeout()).hasValue(java.time.Duration.ofSeconds(8));
+        assertThat(request.uri().getRawQuery())
                 .isEqualTo("tmfc=2026120123&tmef=2026120200&vars=TMP&disp=0&authKey=key+%2B");
     }
 
@@ -80,6 +83,17 @@ class GridChartClientTest {
         http.respond(429, "", Map.of("Retry-After", List.of("3600")));
         assertThatThrownBy(() -> client.fetchChart(chart, List.of())).isInstanceOfSatisfying(
                 WeatherProviderException.class, problem -> assertThat(problem.retryAfterSeconds()).isEqualTo(3600));
+        http.respond(504, "", Map.of());
+        assertThatThrownBy(() -> client.fetchChart(chart, List.of())).isInstanceOfSatisfying(
+                WeatherProviderException.class, problem -> {
+                    assertThat(problem.reason()).isEqualTo(WeatherProviderException.Reason.UNAVAILABLE);
+                    assertThat(problem.retryAfterSeconds()).isEqualTo(8);
+                    assertThat(problem.isProviderWide()).isFalse();
+                });
+        http.failWith(new HttpTimeoutException("fixture"));
+        assertThatThrownBy(() -> client.fetchChart(chart, List.of())).isInstanceOfSatisfying(
+                WeatherProviderException.class,
+                problem -> assertThat(problem.reason()).isEqualTo(WeatherProviderException.Reason.TIMEOUT));
         http.failWith(new IOException());
         assertThatThrownBy(() -> client.fetchChart(chart, List.of())).hasMessageContaining("UNAVAILABLE");
         http.failWith(new InterruptedException());

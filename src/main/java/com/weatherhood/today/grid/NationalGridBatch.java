@@ -24,6 +24,8 @@ import org.springframework.stereotype.Component;
 class NationalGridBatch {
     private static final Logger LOG = LoggerFactory.getLogger(NationalGridBatch.class);
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    @Value("${weather.grid.total-daily-limit:270}")
+    private int shortLimit = 270;
     private final GridChartStore store;
     private final GridChartClient client;
     private final WeatherCollector collector;
@@ -38,8 +40,9 @@ class NationalGridBatch {
                       @Value("${weather.kma-daily-limit:1000}") int kmaLimit,
                       @Value("${weather.grid.daily-limit:0}") int batchLimit,
                       @Value("${weather.grid.request-reserve:0}") int reserve) {
-        if (reserve < 1 || reserve >= kmaLimit || batchLimit < 1 || batchLimit > 270) {
-            throw new IllegalArgumentException("Configure a grid limit (1..270) and positive KMA request reserve");
+        if (reserve < 1 || reserve >= kmaLimit || batchLimit < 1 || batchLimit > kmaLimit - reserve) {
+            throw new IllegalArgumentException(
+                    "Configure a grid limit within the batch budget and a positive KMA request reserve");
         }
         this.store = store;
         this.client = client;
@@ -66,7 +69,7 @@ class NationalGridBatch {
                 var now = OffsetDateTime.now(clock);
                 var claim = store.claimNextChart(now, batchLimit, sharedCeiling);
                 if (claim.isEmpty() && weeklyEnabled) {
-                    claim = store.claimNextWeeklyChart(now, totalLimit, sharedCeiling, 270);
+                    claim = store.claimNextWeeklyChart(now, totalLimit, sharedCeiling, shortLimit);
                 }
                 claim.ifPresent(this::collectChart);
             });
@@ -85,13 +88,16 @@ class NationalGridBatch {
         try {
             var values = client.fetchChart(claim.chart(), cells);
             var finished = OffsetDateTime.now(clock);
-            store.finishChart(claim, values, finished, values.isEmpty() ? "NO_DATA" : "", finished.plusSeconds(5));
+            store.finishChart(claim, values, finished, values.isEmpty() ? "NO_DATA" : "", finished.plusSeconds(8));
         } catch (WeatherProviderException exception) {
             var now = OffsetDateTime.now(clock);
             // PostgreSQL과 JDBC에서 표현 가능한 운영 중지 시각 안에서 공급자의 대기 시간을 보존한다.
             var last = OffsetDateTime.parse("9999-12-31T00:00:00+09:00");
             long seconds = Math.min(exception.retryAfterSeconds(), last.toEpochSecond() - now.toEpochSecond());
-            store.finishChart(claim, Map.of(), now, exception.reason().name(), now.plusSeconds(seconds));
+            String reason = exception.reason() == WeatherProviderException.Reason.UNAVAILABLE
+                    && exception.isProviderWide()
+                    ? "THROTTLED" : exception.reason().name();
+            store.finishChart(claim, Map.of(), now, reason, now.plusSeconds(seconds));
             LOG.warn("Grid chart unavailable chart={} reason={}", claim.chart(), exception.reason());
         }
     }
