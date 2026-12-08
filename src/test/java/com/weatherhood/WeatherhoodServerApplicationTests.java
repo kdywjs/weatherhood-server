@@ -68,11 +68,12 @@ class WeatherhoodServerApplicationTests {
                     "weather_collection", "user_account", "user_session", "login_challenge", "saved_region",
                     "weather_api_response_event", "weather_metrics_epoch", "weather_metrics_minute",
                     "weather_metrics_loss", "weather_metrics_legacy_collection", "short_grid_chart", "short_grid_worker",
-                    "kma_batch_quota", "mid_range_job", "mid_range_product");
+                    "kma_batch_quota", "mid_range_job", "mid_range_product", "weather_subscription",
+                    "weather_push_delivery", "weather_push_test");
         }
-        assertThat(flyway.info().current().getVersion().toString()).isEqualTo("13");
+        assertThat(flyway.info().current().getVersion().toString()).isEqualTo("14");
         assertThat(flyway.info().applied()).extracting(migration -> migration.getVersion().toString())
-                .containsSubsequence("8", "9", "10", "11", "12", "13");
+                .containsSubsequence("8", "9", "10", "11", "12", "13", "14");
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
         assertThat(entityManagerFactory.isOpen()).isTrue();
         assertThat(entityManagerFactory.getMetamodel().getEntities()).hasSize(6);
