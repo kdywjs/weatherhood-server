@@ -51,21 +51,24 @@ class WeatherNotificationJob {
         var messages = new HashMap<ForecastKey, Optional<WeatherPush>>();
         var due = db.sql("""
                 select s.installation,s.device_token,s.environment,s.region_id,t.slot,t.scheduled
-                from weather_subscription s cross join lateral
-                  (values ('morning', cast(? as date) + s.morning), ('evening', cast(? as date) + s.evening))
+                from weather_subscription s
+                cross join (select cast(? as date) as day union select cast(? as date)) d
+                cross join lateral
+                  (values ('morning', d.day + s.morning), ('evening', d.day + s.evening))
                   t(slot,scheduled)
                 where t.scheduled <= ? and t.scheduled > ? and
                       t.scheduled at time zone 'Asia/Seoul' >= s.changed_at
                   and not exists (select 1 from weather_push_delivery d where d.installation = s.installation
-                      and d.local_day = cast(? as date) and d.slot = t.slot)
+                      and d.local_day = cast(t.scheduled as date) and d.slot = t.slot)
                 order by t.scheduled, s.installation
-                """).params(now.toLocalDate(), now.toLocalDate(), now.toLocalDateTime(),
-                        now.minusMinutes(30).toLocalDateTime(), now.toLocalDate()).query((rs, row) ->
+                """).params(now.toLocalDate(), now.minusMinutes(30).toLocalDate(), now.toLocalDateTime(),
+                        now.minusMinutes(30).toLocalDateTime()).query((rs, row) ->
                 new Due(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
                         rs.getObject(6, LocalDateTime.class))).list();
         for (var item : due) {
             boolean evening = item.slot().equals("evening");
-            var key = new ForecastKey(item.region(), now.toLocalDate().plusDays(evening ? 1 : 0), evening);
+            var targetDate = item.scheduled().toLocalDate().plusDays(evening ? 1 : 0);
+            var key = new ForecastKey(item.region(), targetDate, targetDate.isAfter(now.toLocalDate()));
             var message = messages.computeIfAbsent(key, ignored -> composeMessage(key, now));
             message.ifPresent(push -> transactions.executeWithoutResult(status -> sendCurrent(item, push)));
         }

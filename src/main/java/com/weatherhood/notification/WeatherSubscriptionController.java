@@ -28,7 +28,7 @@ class WeatherSubscriptionController {
     @PutMapping("/api/v1/notifications/subscription")
     ApiResponse<Map<String, Boolean>> saveSubscription(
             @RequestHeader(name = "X-Installation-Key", defaultValue = "") String key,
-            @Valid @RequestBody PushRegistration request) {
+            @Valid @RequestBody PushRegistrationRequest request) {
         String installation = installationHash(key);
         var region = regions.findById(request.regionId())
                 .orElseThrow(() -> new ApplicationException(ErrorCode.REGION_NOT_FOUND));

@@ -37,7 +37,7 @@ class PushTestController {
 
     @PostMapping("/api/v1/me/notifications/test")
     ResponseEntity<?> sendTestNotification(@AuthenticationPrincipal SessionIdentity identity,
-                                           @Valid @RequestBody PushRegistration request) {
+                                           @Valid @RequestBody PushRegistrationRequest request) {
         var region = regions.findById(request.regionId())
                 .orElseThrow(() -> new ApplicationException(ErrorCode.REGION_NOT_FOUND));
         if (!apple.available()) {

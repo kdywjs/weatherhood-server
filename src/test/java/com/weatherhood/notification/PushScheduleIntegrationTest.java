@@ -38,20 +38,20 @@ class PushScheduleIntegrationTest {
 
     @Test
     void retriesTransientFailureOnceAndKeepsAcceptedSlotAcrossReruns() {
-        var time = OffsetDateTime.parse("2026-12-08T21:01:00+09:00");
+        var time = OffsetDateTime.parse("2026-12-09T00:01:00+09:00");
         String region = db.sql("select id from weather_region where supported and nx is not null limit 1")
                 .query(String.class).single();
         var apple = mock(ApplePushClient.class);
         var forecasts = mock(WeeklyWeatherService.class);
         var job = new WeatherNotificationJob(db, Clock.fixed(time.toInstant(), time.getOffset()), forecasts, regions,
                 apple, transactions);
-        var setup = new PushRegistration("cd".repeat(32), "production", region, null, "21:00");
+        var setup = new PushRegistrationRequest("cd".repeat(32), "production", region, null, "23:59");
         String secret = "ef".repeat(32);
         subscriptions.saveSubscription(secret, setup);
         db.sql("update weather_subscription set changed_at = ? where device_token = ?")
                 .params(time.minusMinutes(5), setup.deviceToken()).update();
         subscriptions.saveSubscription(secret, setup);
-        var day = new Day(time.toLocalDate().plusDays(1), -2.0, 5.0, null, null);
+        var day = new Day(time.toLocalDate(), -2.0, 5.0, null, null);
         when(forecasts.findStoredDays(any(), any(), any())).thenReturn(List.of(day));
         when(apple.available()).thenReturn(true);
         when(apple.send(eq(setup.deviceToken()), eq("production"), any(), any(), eq("2026-12-08-evening")))

@@ -31,7 +31,7 @@ class WeatherNotificationTest {
     private final JdbcClient.StatementSpec statement = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
     private final WeatherRegionRepository regions = mock(WeatherRegionRepository.class);
     private final WeatherRegion region = new WeatherRegion("r", "서울 선릉", true, 61, 125, null, null);
-    private final PushRegistration request = new PushRegistration("01".repeat(32), "production", "r", null, "21:00");
+    private final PushRegistrationRequest request = new PushRegistrationRequest("01".repeat(32), "production", "r", null, "21:00");
     private final LocalDate date = LocalDate.of(2026, 12, 9);
 
     @BeforeEach
@@ -66,7 +66,7 @@ class WeatherNotificationTest {
         assertThatThrownBy(() -> api.deleteSubscription("wrong")).isInstanceOf(ApplicationException.class);
         assertThat(api.saveSubscription(secret, request).data()).containsEntry("saved", true);
         assertThat(api.deleteSubscription(secret).data()).containsEntry("saved", true);
-        assertThatThrownBy(() -> api.saveSubscription(secret, new PushRegistration("00", "production", "r", null, null)))
+        assertThatThrownBy(() -> api.saveSubscription(secret, new PushRegistrationRequest("00", "production", "r", null, null)))
                 .isInstanceOf(ApplicationException.class);
         when(regions.findById("r")).thenReturn(Optional.of(new WeatherRegion("r", "동네", false, null, null, null, null)));
         assertThatThrownBy(() -> api.saveSubscription(secret, request)).isInstanceOf(ApplicationException.class);
